@@ -35,6 +35,8 @@ const manifest = {
 const units = new Map<string, string>();
 const told: string[][] = [];
 let refuse = false;
+// What `systemctl is-system-running` says.
+let system = "running";
 
 let fleet: typeof import("./fleet");
 let fleetd: typeof import("./fleetd");
@@ -58,10 +60,11 @@ beforeAll(async () => {
     told.push(cmd.slice(1));
     const [verb, ...rest] = cmd.slice(1);
     if (verb === "is-active") return { ok: true, out: rest.map((u) => units.get(u) ?? "inactive").join("\n") };
+    if (verb === "is-system-running") return { ok: system === "running", out: system };
     const unit = rest.at(-1)!;
     if (refuse) return { ok: false, out: `Failed to start ${unit}: Access denied` };
     if (verb === "start") units.set(unit, "activating");
-    if (verb === "stop") units.delete(unit);
+    if (verb === "stop") for (const u of rest) units.delete(u);
     return { ok: true, out: "" };
   };
 });
@@ -71,6 +74,7 @@ beforeEach(() => {
   units.clear();
   told.length = 0;
   refuse = false;
+  system = "running";
 });
 
 let n = 0;
@@ -308,4 +312,33 @@ test("a session that hasn't finished two minutes after it was asked is stopped",
   expect(told).toContainEqual(["stop", "--no-block", "agent-0.service"]);
   await fleetd.tick();
   expect(fleet.read(s.id)!.state).toBe("stopped");
+});
+
+test("fleetd stopping with the machine up leaves its slots running, for the next fleetd; the queue's spawns go back", async () => {
+  const r = queue();
+  await fleetd.tick();
+  const said: string[] = [];
+  told.length = 0;
+  await fleetd.shutdown({ release: async () => void said.push("release"), report: async () => void said.push("report") });
+  expect(told.filter((c) => c[0] === "stop")).toEqual([]);
+  expect(fleet.read(r.id)!.state).toBe("running");
+  expect(said).toEqual(["release", "report"]);
+});
+
+test("fleetd stopping as the machine goes down stops its slots, and says each failed (or done, one that finished)", async () => {
+  const a = queue(), b = queue(), c = queue();
+  await fleetd.tick();
+  expect([fleet.read(a.id)!.slot, fleet.read(b.id)!.slot]).toEqual(["agent-0", "agent-1"]);
+  // b had just finished, its slot on its way down.
+  writeFileSync(join(slots["agent-1"].outboxDir, "exit"), "0");
+  system = "stopping";
+  const said: string[] = [];
+  await fleetd.shutdown({ release: async () => void said.push("release"), report: async () => void said.push("report") });
+  expect(told).toContainEqual(["stop", "agent-0.service", "agent-1.service"]);
+  expect(fleet.read(a.id)).toMatchObject({ state: "failed", error: expect.stringContaining("shut down while it ran"), ended: expect.any(String) });
+  expect(fleet.read(b.id)).toMatchObject({ state: "done", exit: 0 });
+  expect(fleet.read(b.id)!.error).toBeUndefined();
+  // Not started: the CLI's stays queued here; the queue's go back (release).
+  expect(fleet.read(c.id)!.state).toBe("queued");
+  expect(said).toEqual(["release", "report"]);
 });

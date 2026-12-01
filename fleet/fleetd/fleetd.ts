@@ -1,7 +1,8 @@
 // fleetd: starts queued spawns in free slots, within the memory budget, and
-// collects what each agent hands back when its slot stops. A user service
-// (fleet/host), polling every two seconds; the slots are system units it
-// may start and stop by a polkit rule.
+// collects what each agent hands back when its slot stops. The owner's
+// service (fleet/host: a user unit, or on WSL a system one run as the
+// owner), polling every two seconds; the slots are system units it may
+// start and stop by a polkit rule. A slot runs only while a spawn is in it.
 //
 // Starting one: the guest goes in the slot's state dir (its launcher reads
 // it), with the VM's size if the spawn asked for one; the task, its
@@ -222,6 +223,31 @@ export async function tick() {
   }
 }
 
+// fleetd stopping. What it claimed from the queue and hasn't started goes
+// back there, for whichever fleetd looks next. With the machine going down
+// (a shutdown, or WSL ending the distro as one), its running spawns' slots
+// go too, and nothing would be left to say how they went: they're stopped here,
+// what they handed back collected, and the Worker told each failed (done,
+// one that had finished), rather than left running there for good. Only
+// fleetd restarting (a switch), they run on, and the next one finds them.
+export async function shutdown(queue?: Pick<Queue, "release" | "report">) {
+  const m = manifest();
+  if ((await run(["systemctl", "is-system-running"])).out === "stopping") {
+    const running = spawns().filter((s) => s.state === "running" && m.slots[s.slot!]);
+    // Each one's whole stop, the guest's ACPI power-off and all; one the
+    // machine stopped first is already down.
+    if (running.length) await run(["systemctl", "stop", ...running.map((s) => m.slots[s.slot!].unit)]);
+    for (const s of running) {
+      const exit = collect(m, s);
+      const state = exit === 0 ? "done" : s.stopRequested ? "stopped" : "failed";
+      write({ ...s, state, exit, ended: now(), ...(state === "failed" && { error: `its host (${ENVIRONMENT}) shut down while it ran` }) });
+    }
+  }
+  if (!queue) return;
+  await queue.release();
+  await queue.report();
+}
+
 // Run, not imported by a test.
 if (import.meta.main) {
   console.log("fleetd: watching", SPAWNS);
@@ -236,9 +262,24 @@ if (import.meta.main) {
   const queue = new Queue();
   queue.start();
   serveSessions();
-  for (;;) {
-    await tick().catch((e) => console.error("fleetd:", e));
-    await queue.step(await activeUnits(manifest()).catch(() => undefined));
-    await Bun.sleep(2000);
-  }
+  // A signal ends the loop between steps, never in one (a slot half
+  // started), then shutdown runs.
+  let stopping = false;
+  let wake = () => {};
+  const loop = (async () => {
+    while (!stopping) {
+      await tick().catch((e) => console.error("fleetd:", e));
+      await queue.step(await activeUnits(manifest()).catch(() => undefined));
+      if (!stopping) await new Promise<void>((done) => ((wake = done), setTimeout(done, 2000)));
+    }
+  })();
+  for (const signal of ["SIGTERM", "SIGINT"] as const)
+    process.on(signal, async () => {
+      if (stopping) return;
+      stopping = true;
+      wake();
+      await loop;
+      await shutdown(queue).catch((e) => console.error("fleetd: stopping:", e));
+      process.exit(0);
+    });
 }

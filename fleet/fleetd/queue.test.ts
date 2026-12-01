@@ -37,6 +37,8 @@ const server = Bun.serve({
     const body = req.method === "GET" ? undefined : await req.json().catch(() => undefined);
     calls.push({ method: req.method, path: url.pathname, body });
     if (req.headers.get("authorization") !== "Bearer owner") return Response.json({ error: "who?" }, { status: 401 });
+    if (url.pathname === "/api/fleet/environments/local" && req.method === "DELETE")
+      return environment ? ((environment = undefined), new Response(null, { status: 204 })) : Response.json({ error: "no environment local" }, { status: 404 });
     if (url.pathname === "/api/fleet/environments/local") return Response.json((environment = body));
     if (url.pathname === "/api/spawns") return Response.json(remote.filter((s) => url.searchParams.get("state")!.split(",").includes(s.state)));
     if (url.pathname === "/api/tokens/revoke") return new Response(null, { status: 204 });
@@ -222,7 +224,7 @@ test("passes a stop on, and reports a run, fetching its commits and revoking its
 });
 
 test("takes a spawn the Worker has forgotten as told, and still says what it runs", async () => {
-  fleet.write({ id: "gone001", template: "coding", agent: "coding-gone001", state: "failed", error: "x", reported: "running", remote: { board: null, card: null, agent: "coding-gone001", token: null } } as any);
+  fleet.write({ id: "gone001", template: "coding", agent: "coding-gone001", created: "2026-11-20T00:00:00Z", state: "failed", error: "x", reported: "running", remote: { board: null, card: null, agent: "coding-gone001", token: null } } as any);
   calls.length = 0;
   (queue as any).dirty = true;
   await queue.step();
@@ -364,4 +366,48 @@ test("a template that names repos gets a key of its own, which the node signs a 
   await queue.step();
   expect(gitRevoked).toEqual(["dddddd1"]);
   expect(fleet.read("dddddd1")!.remote!.git).toBeUndefined();
+});
+
+test("gives back what it claimed and hasn't started: its grants ended, forgotten here, and claimed afresh at the next look", async () => {
+  add({ id: "eeeeee1" });
+  (queue as any).dirty = true;
+  await queue.step();
+  expect(fleet.read("eeeeee1")).toMatchObject({ state: "queued", remote: { token: "cbc_eeeeee1" } });
+  calls.length = 0;
+  await queue.release();
+  expect(fleet.read("eeeeee1")).toBeUndefined();
+  expect(calls.filter((c) => c.path === "/api/tokens/revoke").map((c) => c.body.token)).toContain("cbc_eeeeee1");
+  // The Worker is told nothing: it has it as queued still.
+  expect(calls.filter((c) => c.path.includes("/report"))).toEqual([]);
+  expect(remote.find((r) => r.id === "eeeeee1")!.state).toBe("queued");
+  // One running stays.
+  expect(fleet.read("aaaaaa2")!.state).toBe("running");
+  (queue as any).dirty = true;
+  await queue.step();
+  expect(fleet.read("eeeeee1")).toMatchObject({ state: "queued", remote: { token: "cbc_eeeeee1" } });
+});
+
+test("on a host that waits to be joined, claims nothing until it is, and leaving gives back what it claimed", async () => {
+  const m = JSON.parse(readFileSync(process.env.CORKBOARD_FLEET_MANIFEST!, "utf8"));
+  writeFileSync(process.env.CORKBOARD_FLEET_MANIFEST!, JSON.stringify({ ...m, waitToJoin: true }));
+  add({ id: "eeeeee2" });
+  calls.length = 0;
+  (queue as any).dirty = true;
+  await queue.step();
+  expect(fleet.read("eeeeee1")).toBeUndefined();
+  expect(fleet.read("eeeeee2")).toBeUndefined();
+  expect(calls.filter((c) => c.path.endsWith("/claim") || c.path === "/api/spawns")).toEqual([]);
+  // The Worker forgets this environment, once.
+  expect(calls.filter((c) => c.path === "/api/fleet/environments/local").map((c) => c.method)).toEqual(["DELETE"]);
+  expect(environment).toBeUndefined();
+  calls.length = 0;
+  await queue.step();
+  expect(calls.filter((c) => c.path.startsWith("/api/fleet") || c.path.startsWith("/api/spawns"))).toEqual([]);
+
+  // Joined: it says what it runs and claims what's queued for it.
+  writeFileSync(fleet.JOINED, "");
+  await queue.step();
+  expect(environment).toMatchObject({ templates: { coding: expect.anything() } });
+  expect(fleet.read("eeeeee1")).toMatchObject({ state: "queued" });
+  expect(fleet.read("eeeeee2")).toMatchObject({ state: "queued" });
 });

@@ -725,6 +725,8 @@ let
   manifest = {
     inherit (cfg) flake owner memoryBudget bindings defaultAccount offer;
     ${if cfg.node == null then null else "node"} = cfg.node;
+    # fleetd claims nothing until the owner has joined the queue (the option).
+    ${if cfg.waitToJoin then "waitToJoin" else null} = true;
     slots = lib.mapAttrs
       (name: inst:
         let vm = plans.${name}; in {
@@ -1376,6 +1378,11 @@ in
   # aspect, and importing it is what asking for agent VMs means. An
   # instance set of `{ }` already configures nothing.
   config = {
+    # NixOS-WSL's own switch, when it's imported; a host without that module
+    # has no `wsl` at all, and is not one.
+    my.agentVms.wsl = lib.mkDefault (config.wsl.enable or false);
+    my.agentVms.waitToJoin = lib.mkDefault cfg.wsl;
+
     assertions = [
       {
         # A spawn may be sized up to the offer, and its slot's cgroup has to
@@ -1725,6 +1732,36 @@ in
         };
       }
 
+      # WSL has no virtual consoles, so the getty NixOS puts on tty1 (as
+      # autovt@tty1, getty@'s alias) fails until it hits its start limit,
+      # and `nixos-rebuild switch` then says it failed (status 4), with
+      # the rest of the switch done or not. Masked, as the serial ones
+      # NixOS-WSL already has no use for.
+      (lib.mkIf cfg.wsl {
+        "getty@tty1".enable = false;
+        "autovt@tty1".enable = false;
+      })
+
+      # fleetd, on WSL: see its user unit below.
+      (lib.mkIf (manifest.slots != { } && cfg.package != null && cfg.wsl) {
+        corkboard-fleetd = {
+          description = "corkboard fleet: starts agents in slots";
+          wantedBy = [ "multi-user.target" ];
+          wants = [ "network-online.target" ];
+          after = [ "network-online.target" "dbus.service" "polkit.service" ];
+          path = [ pkgs.systemd pkgs.git pkgs.coreutils ];
+          serviceConfig = {
+            User = cfg.owner;
+            Group = "users";
+            ExecStart = "${cfg.package}/bin/corkboard-fleetd";
+            Restart = "on-failure";
+            RestartSec = "5s";
+            # Its slots stopping, as the machine does, and what's said of them.
+            TimeoutStopSec = "2min";
+          };
+        };
+      })
+
       # dnsmasq listens on the gateway address, which the VM's network unit
       # is what creates. bind-dynamic above means a late address is not
       # fatal, but ordering after that unit keeps the common case from
@@ -1772,7 +1809,14 @@ in
 
     # The queue: spawns wait here until a slot is free and the budget has
     # room, and it collects what each one hands back.
-    systemd.user.services.corkboard-fleetd = lib.mkIf (manifest.slots != { } && cfg.package != null) {
+    #
+    # A user unit, which runs while the owner's user manager does (with
+    # linger, from boot). On WSL that manager may never start ("Failed to
+    # start the systemd user session"), so there it's a system unit run as
+    # the owner: up with the machine, and stopped before the network and
+    # polkit are as it goes down, so fleetd can still stop its slots and
+    # tell the Worker their spawns failed (fleetd.ts's shutdown).
+    systemd.user.services.corkboard-fleetd = lib.mkIf (manifest.slots != { } && cfg.package != null && !cfg.wsl) {
       description = "corkboard fleet: starts agents in slots";
       wantedBy = [ "default.target" ];
       unitConfig.ConditionUser = cfg.owner;
@@ -1783,6 +1827,7 @@ in
         RestartSec = "5s";
       };
     };
+    # (Its system unit, on WSL, is with the others in systemd.services.)
 
     environment.systemPackages =
       lib.optional (manifest.slots != { } && cfg.package != null) cfg.package

@@ -1,6 +1,7 @@
 # `nix flake check`: what host.nix makes of a sample host, evaluated as a
-# NixOS system and never booted. Three VMs: a slot on an allowlist, a
-# resident on an allowlist with a routed hole, and an open one. What's read
+# NixOS system and never booted, and again as a NixOS-WSL distro. Three
+# VMs: a slot on an allowlist, a resident on an allowlist with a routed
+# hole, and an open one. What's read
 # by evaluation (the manifest, the resolver, the firewall, the assertions)
 # is checked here, so a failure is an evaluation error naming it; the
 # generated ruleset and proxy config are files, so the derivation reads
@@ -27,7 +28,7 @@ let
     web = { egress = "open"; };
   };
 
-  eval = agentVms: (nixosSystem {
+  evalWith = extra: agentVms: (nixosSystem {
     modules = [
       fleetHost
       {
@@ -36,16 +37,24 @@ let
         system.stateVersion = "25.05";
         my.agentVms = { inherit plans; owner = "tester"; } // agentVms;
       }
-    ];
+    ] ++ extra;
   }).config;
+  eval = evalWith [ ];
 
-  good = eval {
+  sample = {
     inherit instances;
     memoryBudget = 16384;
     offer.memory = 4096;
     defaultAccount = "personal";
     templates.coding = { spawnable = true; memory = 2048; cores = 2; needsApproval = false; capNames = [ "coding" ]; credentials = [ ]; };
   };
+  good = eval sample;
+
+  # The same host as a NixOS-WSL distro: NixOS-WSL's switch, without the
+  # rest of NixOS-WSL.
+  onWsl = evalWith [ { options.wsl.enable = lib.mkEnableOption "WSL"; config.wsl.enable = true; } ];
+  wsl = onWsl sample;
+  wslManifest = builtins.fromJSON wsl.environment.etc."corkboard/fleet.json".text;
 
   # The messages of host.nix's assertions that fail.
   failing = c: map (a: lib.trim a.message) (lib.filter (a: !a.assertion && lib.hasPrefix "my.agentVms:" (lib.trim a.message)) c.assertions);
@@ -81,7 +90,24 @@ let
     # Only the slot is the owner's to start and stop.
     polkitNamesOnlyTheSlot = lib.hasInfix ''var slots = ["agent-0.service"];'' good.security.polkit.extraConfig;
 
-    fleetdRunsAsTheOwner = good.systemd.user.services.corkboard-fleetd.unitConfig.ConditionUser == "tester";
+    # As the owner's user unit, and nothing of WSL's.
+    fleetdRunsAsTheOwner =
+      good.systemd.user.services.corkboard-fleetd.unitConfig.ConditionUser == "tester"
+      && !(good.systemd.services ? corkboard-fleetd)
+      && !(good.systemd.services ? "getty@tty1")
+      && !(manifest ? waitToJoin);
+
+    # On WSL: as the owner, from boot, needing no user session; no console
+    # getty; and nothing claimed before the owner joins the queue.
+    wslRunsFleetdAsASystemUnit =
+      let u = wsl.systemd.services.corkboard-fleetd; in
+      u.serviceConfig.User == "tester"
+      && u.wantedBy == [ "multi-user.target" ]
+      && lib.elem "network-online.target" u.after && lib.elem "polkit.service" u.after
+      && !(wsl.systemd.user.services ? corkboard-fleetd);
+    wslMasksTheConsoleGetty = !wsl.systemd.services."getty@tty1".enable && !wsl.systemd.services."autovt@tty1".enable;
+    wslWaitsToJoin = wslManifest.waitToJoin && failing wsl == [ ];
+    wslMayJoinAtOnce = !((builtins.fromJSON (onWsl (sample // { waitToJoin = false; })).environment.etc."corkboard/fleet.json".text) ? waitToJoin);
 
     # The resolver answers the routed hole's domains, upstream, and nothing else.
     resolverOnlyForTheRoutedHole =
