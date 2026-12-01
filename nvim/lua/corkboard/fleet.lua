@@ -26,6 +26,12 @@ local by = "machine" -- or "project"
 local problem
 local following = false
 local asking -- { id, task }: x's "stop it?", until it's answered
+-- Fleet on this PC, on Windows (corkboard.fleet_setup): the bridge's
+-- checklist, each running step's output as it comes, and the yes a step
+-- wants before it runs.
+local setup
+local setup_logs = {}
+local setup_asking -- { step, question, input }
 
 local function cloud() return require("corkboard.cards.cloud") end
 
@@ -569,6 +575,7 @@ local function state()
   end
   return {
     by = by, monitor = monitor, queue = queue, asking = asking, groups = groups, selected = selected, detail = at and describe(machines()[at]) or nil,
+    setup = require("corkboard.fleet_setup").view(setup, setup_logs, setup_asking),
     problem = problem, loading = (not fleet and not problem) or nil,
   }
 end
@@ -585,6 +592,12 @@ local function render_text()
   if s.problem then table.insert(lines, "  " .. s.problem) end
   if s.asking then table.insert(lines, "  stop " .. short(s.asking.task, 50) .. "?  y yes · n no") end
   if s.loading then table.insert(lines, "  asking the Worker…") end
+  local setup_from = #lines + 1
+  for _, l in ipairs(require("corkboard.fleet_setup").lines(s.setup)) do
+    table.insert(lines, l.text)
+    if l.id then map[#lines] = l.id end
+  end
+  if #lines >= setup_from then table.insert(spans, { setup_from, #lines }) end
   for _, g in ipairs(s.groups) do
     if g.name then
       local head = { g.name:upper() }
@@ -685,6 +698,90 @@ function M.load()
   end)
 end
 
+-- Fleet on this PC: the bridge's checks, on Windows, when the tab is
+-- entered or refreshed and when a step's done (not every 15 s: each is a
+-- few wsl.exe runs).
+function M.load_setup()
+  if vim.fn.has("win32") ~= 1 or not cloud().enabled() then return end
+  cloud().call_async("fleet_setup_status", function(err, res)
+    if err then return vim.notify("corkboard: fleet setup: " .. tostring(err), vim.log.levels.WARN) end
+    setup = res
+    redraw()
+  end)
+end
+
+local function setup_step(id)
+  for _, s in ipairs(setup and setup.steps or {}) do
+    if s.id == id then return s end
+  end
+end
+
+-- A step's action, its output coming as events.
+local function run_step(id, input)
+  local s = setup_step(id)
+  if s then s.state, s.detail = "running", nil end
+  setup_logs[id] = {}
+  redraw()
+  cloud().call_async("fleet_setup_run", function(err)
+    if err then
+      require("corkboard").toast("setup-" .. id, "error", tostring(err))
+      M.load_setup()
+    end
+  end, id, input)
+end
+
+local function setup_set(o)
+  cloud().call_async("fleet_setup_set", function(err, res)
+    if err then return require("corkboard").toast("setup-set", "error", tostring(err)) end
+    setup = res
+    redraw()
+  end, o)
+end
+
+-- The config step's sizes: memory per agent, then how many.
+local function pick_size(id, pick)
+  local choices = pick.choices or {}
+  if #choices == 0 then return vim.notify("corkboard: wsl has too little memory for an agent", vim.log.levels.WARN) end
+  vim.ui.select(choices, {
+    prompt = "Memory per agent",
+    format_item = function(c) return gib(c.memory) .. " · up to " .. c.most end,
+  }, function(c)
+    if not c then return end
+    local counts = {}
+    for n = c.most, 1, -1 do table.insert(counts, n) end
+    vim.ui.select(counts, {
+      prompt = "Agents",
+      format_item = function(n) return n .. " × " .. gib(c.memory) end,
+    }, function(n)
+      if n then run_step(id, { action = "fix", memory = c.memory, slots = n }) end
+    end)
+  end)
+end
+
+-- <CR> or a click on a step's button, or a toggle.
+function M.setup_act(id)
+  if not setup then return end
+  if id == "pause" then return setup_set({ paused = not setup.paused }) end
+  if id == "always" then return setup_set({ alwaysOn = not setup.alwaysOn }) end
+  local s = setup_step(id)
+  local a = s and nil_if_null(s.action)
+  if not a then return end
+  if nil_if_null(a.pick) then return pick_size(id, a.pick) end
+  if nil_if_null(a.confirm) then
+    setup_asking = { step = id, question = a.confirm, input = { action = a.id, confirmed = true } }
+    return redraw()
+  end
+  run_step(id, { action = a.id })
+end
+
+function M.setup_answer(yes)
+  local a = setup_asking
+  if not a then return end
+  setup_asking = nil
+  if yes then return run_step(a.step, a.input) end
+  redraw()
+end
+
 -- Changes come in bursts (a spawn's claim, its state, the slot's): one
 -- load for each.
 local pending = false
@@ -706,6 +803,20 @@ function M.cloud_event(event)
   -- The brains and holds views follow the same socket.
   if event.type == "brain" or event.type == "reconnected" then require("corkboard.brains").cloud_event(event) end
   if event.type == "brain" or event.type == "spawn" or event.type == "reconnected" then require("corkboard.holds").cloud_event(event) end
+  -- A setup step's output, a line at a time, and its end.
+  if event.type == "fleet_setup" then
+    local log = setup_logs[event.step] or {}
+    setup_logs[event.step] = log
+    if event.line then
+      table.insert(log, event.line)
+      if #log > 50 then table.remove(log, 1) end
+    elseif event.state ~= "running" then
+      setup_logs[event.step] = nil
+      return M.load_setup()
+    end
+    if buf and vim.api.nvim_buf_is_valid(buf) then redraw() end
+    return
+  end
   if not (buf and vim.api.nvim_buf_is_valid(buf)) then return end
   if event.type == "spawn" or event.type == "fleet" or event.type == "reconnected" then reload() end
   -- Another bridge's sessions, as they change.
@@ -776,6 +887,7 @@ end
 -- While x's question is up, these answer it; otherwise, what they did.
 local function or_answer(yes, otherwise)
   return function()
+    if setup_asking then return M.setup_answer(yes) end
     if asking then return M.answer(yes) end
     if otherwise then otherwise() end
   end
@@ -933,6 +1045,8 @@ end
 M.open_vm = open_vm
 
 function M.open()
+  local step = selected and selected:match("^setup:(.+)$")
+  if step then return M.setup_act(step) end
   local m = selected and selected:match("^m:") and machines()[selected]
   if m and (m.resident or m.slot) then return open_vm(m) end
   local c = selected_session()
@@ -1029,7 +1143,7 @@ local function buffer()
     x = { M.stop, "stop the spawn" },
     g = { M.group, "group by machine or project" },
     m = { M.monitor, "show or hide each machine's resources" },
-    R = { M.load, "refresh" },
+    R = { function() M.load() M.load_setup() end, "refresh" },
     h = { pinned.nav("left", items, function() card_step(-1) end), "left" },
     l = { pinned.nav("right", items, function() card_step(1) end), "right" },
 
@@ -1042,6 +1156,7 @@ local function buffer()
     selected = id
     -- Moving off the spawn takes the question back.
     if asking and asking.id ~= id then asking = nil end
+    if setup_asking and "setup:" .. setup_asking.step ~= id then setup_asking = nil end
     -- The detail at the foot follows it.
     redraw()
   end)
@@ -1058,7 +1173,7 @@ local function buffer()
       end
     end,
   })
-  vim.api.nvim_create_autocmd("BufEnter", { buffer = buf, callback = function() vim.schedule(M.load) end })
+  vim.api.nvim_create_autocmd("BufEnter", { buffer = buf, callback = function() vim.schedule(function() M.load() M.load_setup() end) end })
   return buf
 end
 
