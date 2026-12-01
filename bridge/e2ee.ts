@@ -639,6 +639,16 @@ async function relayDevice(args: string[]) {
   console.log(JSON.stringify(cert));
 }
 
+// The same, for the Fleet tab's setup of fleet in WSL (wsl.ts): signed by
+// the bridge, for the device the distro's fleetd made.
+export async function relayCert(device: string, box: string, name: string, pass?: string): Promise<Signed<DeviceCert>> {
+  if (!KEY.test(device) || !KEY.test(box)) throw new Error("that isn't a device's id and box key");
+  const d = store.device();
+  if (!d || !store.exists() || d.relay !== CLOUD) throw new Error("this machine isn't in an account on the relay");
+  const root = await store.root(pass || process.env.CORKBOARD_E2EE_PASSPHRASE);
+  return certify(accountKeys(root), { id: device, box: fromB64url(box) }, name, Date.now(), "relay");
+}
+
 export async function cli(args: string[]) {
   const commands: Record<string, (a: string[]) => Promise<void>> = {
     init,
