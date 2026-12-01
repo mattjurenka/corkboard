@@ -106,6 +106,34 @@
       '';
     };
 
+    wsl = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      defaultText = lib.literalExpression "config.wsl.enable or false";
+      description = ''
+        Whether this host is a NixOS-WSL distro, which ./host.nix takes from
+        NixOS-WSL's own `wsl.enable` when that module is imported. There, the
+        console getty fails (WSL has no virtual consoles), and the owner's
+        systemd user session may never come up, so fleetd runs as a system
+        unit under the owner instead of a user unit that waits on linger.
+      '';
+    };
+
+    waitToJoin = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      defaultText = lib.literalExpression "config.my.agentVms.wsl";
+      description = ''
+        Whether fleetd waits for the owner to join the Worker's queue before
+        it claims anything from it (or tells the Worker this environment is
+        there): until the file `joined` is in its state dir
+        (~/.local/state/corkboard/fleet/joined, any contents), it runs the
+        CLI's spawns only. Removing the file leaves the queue: what was
+        claimed and not started goes back, and the environment is forgotten.
+        A WSL host waits unless told otherwise.
+      '';
+    };
+
     owner = lib.mkOption {
       type = lib.types.str;
       default = "matthew";
