@@ -80,8 +80,19 @@ type Group = { name?: string; ago?: string; stale?: boolean; budget?: number; us
 type Panel = { name: string; rows: { label: string; value: string; max: string; frac: number; history: Sample[] }[] };
 // at: the time of day it was taken.
 type Sample = { frac: number; value: string; at?: string };
+// Fleet on this PC, on Windows (corkboard.fleet_setup): the checklist while
+// it isn't done, then a line of health and the toggles.
+type SetupStep = { id: string; step: string; title: string; state: string; mark: string; detail?: string; button?: string; log?: string[] };
+type SetupView = {
+  complete: boolean;
+  steps?: SetupStep[];
+  asking?: { step: string; question: string };
+  health?: string[];
+  healthy?: boolean;
+  toggles?: { id: string; label: string }[];
+};
 // asking: x's "stop it?", until y or n.
-type FleetState = { by: "machine" | "project"; monitor?: boolean; queue: Spawn[]; asking?: { id: string; task: string }; groups: Group[]; selected?: string; detail?: Detail; problem?: string; loading?: boolean };
+type FleetState = { by: "machine" | "project"; monitor?: boolean; queue: Spawn[]; asking?: { id: string; task: string }; groups: Group[]; selected?: string; detail?: Detail; problem?: string; loading?: boolean; setup?: SetupView };
 
 const gib = (mib: number | null | undefined) => (mib == null ? "—" : `${(mib / 1024).toFixed(1)} GiB`);
 
@@ -129,6 +140,16 @@ export function Fleet({ state, win, focused, nvim }: ViewProps<FleetState>) {
         </header>
         {state.problem && <p className="px-ch text-destructive">{state.problem}</p>}
         {state.loading && <Spinner className="h-[calc(var(--cell-h)*4)]" />}
+        {state.setup && (
+          <Setup
+            setup={state.setup}
+            selected={state.selected}
+            focused={focused}
+            onPick={pick}
+            onAct={(step) => nvim.lua("require('corkboard.fleet').setup_act(...)", step)}
+            onAnswer={(yes) => nvim.lua("require('corkboard.fleet').setup_answer(...)", yes)}
+          />
+        )}
         {groups.map((g, i) => (
           <section key={g.name ?? i} className={cn("flex flex-col gap-row", g.stale && "opacity-60")}>
             {g.name && (
@@ -210,6 +231,100 @@ function Ask({ task, onAnswer }: { task: string; onAnswer: (yes: boolean) => voi
         </p>
       </section>
     </div>
+  );
+}
+
+const SETUP_CLASS: Record<string, string> = {
+  ok: "text-working",
+  todo: "text-primary",
+  running: "text-review",
+  failed: "text-destructive",
+  blocked: "text-muted-foreground",
+};
+
+// Fleet on this PC: boxed like a card, a step a row with its mark, what it
+// says and its button, a running one's output under it; once done, a line.
+function Setup({
+  setup,
+  selected,
+  focused,
+  onPick,
+  onAct,
+  onAnswer,
+}: {
+  setup: SetupView;
+  selected?: string;
+  focused: boolean;
+  onPick: (id: string) => void;
+  onAct: (step: string) => void;
+  onAnswer: (yes: boolean) => void;
+}) {
+  const button = (label: string, act: () => void) => (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        act();
+      }}
+      className="cursor-pointer px-half text-primary hover:bg-accent"
+    >
+      [ {label} ]
+    </button>
+  );
+  if (setup.complete) {
+    return (
+      <p className="flex flex-wrap items-baseline gap-x-2ch">
+        <span className="font-bold">THIS PC</span>
+        <span className={setup.healthy ? "text-muted-foreground" : "text-review"}>{setup.health?.join(" · ")}</span>
+        {setup.toggles?.map((t) => (
+          <span key={t.id} data-nav={t.id} data-selected={t.id === selected || undefined}>
+            {button(t.label, () => onAct(t.id.replace(/^setup:/, "")))}
+          </span>
+        ))}
+      </p>
+    );
+  }
+  return (
+    <section className="border px-ch pb-half">
+      <h2 className="-mt-half flex">
+        <span className="bg-background px-half font-bold">fleet on this pc</span>
+      </h2>
+      <ul>
+        {setup.steps?.map((s) => {
+          const on = s.id === selected;
+          return (
+            <li
+              key={s.id}
+              data-nav={s.id}
+              data-selected={on || undefined}
+              onClick={() => onPick(s.id)}
+              className={cn("cursor-pointer hover:bg-accent", on && "bg-selection hover:bg-selection", on && focused && "shadow-[inset_0.5ch_0_0_var(--primary)]")}
+            >
+              <div className="grid grid-cols-[2ch_24ch_1fr_auto] items-baseline gap-x-ch @max-[60ch]/fleet:grid-cols-[2ch_1fr_auto]">
+                <span className={own(SETUP_CLASS, s.state)}>{s.mark}</span>
+                <span className={cn("truncate", s.state === "blocked" && "text-muted-foreground", on && focused && "font-bold")}>{s.title}</span>
+                <span className={cn("truncate @max-[60ch]/fleet:hidden", s.state === "failed" ? "text-destructive" : "text-muted-foreground")}>
+                  {s.state === "running" ? "running" : s.detail}
+                </span>
+                {s.button ? button(s.button, () => onAct(s.step)) : <span />}
+              </div>
+              {s.log && s.log.length > 0 && <pre className="overflow-hidden pl-[3ch] whitespace-pre-wrap text-muted-foreground">{s.log.join("\n")}</pre>}
+            </li>
+          );
+        })}
+      </ul>
+      {setup.asking && (
+        <p className="mt-half flex flex-wrap gap-x-2ch">
+          <span className="text-review">{setup.asking.question}?</span>
+          <button type="button" onClick={() => onAnswer(true)} className="cursor-pointer px-half hover:bg-accent">
+            <span className="text-primary">y</span> yes
+          </button>
+          <button type="button" onClick={() => onAnswer(false)} className="cursor-pointer px-half hover:bg-accent">
+            <span className="text-primary">n</span> no
+          </button>
+        </p>
+      )}
+    </section>
   );
 }
 

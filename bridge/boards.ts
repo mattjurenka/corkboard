@@ -19,6 +19,8 @@ import { host } from "./host";
 import * as remote from "./remote";
 import type { AppNode } from "./node/app";
 import type { Peers } from "./peers";
+import { RESOURCES, STATE_DIR } from "./dirs";
+import { type Setup, machineSetup } from "./wsl";
 
 // cards/cloud.lua's board operations.
 const BOARD_OPS = new Set(["resolve", "boards", "subscribe", "make", "create", "update", "log", "archive", "delete", "touch", "token", "revoke"]);
@@ -62,10 +64,45 @@ export const useNode = (n: AppNode) => (node = n);
 let peers: Peers | undefined;
 export const usePeers = (p: Peers) => (peers = p);
 
+// Fleet in WSL on a Windows PC (wsl.ts): one setup for the bridge, whichever
+// Neovim asks, with the account's word from the node, the Worker's on when
+// the distro's fleetd last checked in, and its device signed here.
+let setup: Setup | undefined;
+export function fleetSetup(): Setup {
+  return (setup ??= machineSetup(STATE_DIR, RESOURCES, {
+    account: async () => {
+      if (!node) throw new Error("there's no node here");
+      const nodes = (await node.nodes("nodes_list", [])) as { url?: string } | null;
+      if (!nodes?.url) throw new Error("this machine's account isn't on the relay");
+      const brains = ((await node.brains("brains_get", [])) ?? []) as { default?: boolean; account?: unknown }[];
+      const brain = brains.find((b) => b.default);
+      // The forge's user owns the account's repos: a spawn's grant is for those.
+      const user = await node
+        .forge("/api/v1/user", { headers: { accept: "application/json" } })
+        .then((r) => (r.ok ? (r.json() as Promise<{ login?: unknown }>) : null))
+        .catch(() => null);
+      return {
+        nodeUrl: nodes.url,
+        defaultAccount: typeof brain?.account === "string" && brain.account ? brain.account : null,
+        repos: typeof user?.login === "string" ? [`${user.login}/*`] : [],
+      };
+    },
+    seen: async (environment) => {
+      const res = await fetch(`${CLOUD}/api/fleet/environments`, { headers: { Authorization: `Bearer ${await token()}` }, signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) return null;
+      const envs = (await res.json()) as { name?: string; seen?: string }[];
+      return envs.find((e) => e.name === environment)?.seen ?? null;
+    },
+    sign: async (device, box, name) => (await import("./e2ee")).relayCert(device, box, name),
+  }));
+}
+
 // A Neovim session's view of the cloud: what it follows, so closing the
 // session stops its sockets once nobody else uses them. sessions: the fleet
 // view's (away.ts's list, for this Neovim's page).
 export class Session extends CloudSession {
+  // The fleet setup's events this session follows.
+  private unsetup?: () => void;
   // The node's boards this session follows, and the way to stop.
   private following = new Set<string>();
   private unfollow?: () => void;
@@ -79,6 +116,16 @@ export class Session extends CloudSession {
 
   override async call(op: string, args: any[]): Promise<unknown> {
     if (op.startsWith("nodes_")) return node ? node.nodes(op, args) : null;
+    // The Fleet tab's setup checklist: the checks; a step's action, its
+    // output coming as events; the pause and always-on toggles.
+    if (op === "fleet_setup_status" || op === "fleet_setup_run" || op === "fleet_setup_set") {
+      const s = fleetSetup();
+      this.unsetup ??= s.on((e) => this.listener(USER, e));
+      if (op === "fleet_setup_status") return s.status();
+      if (op === "fleet_setup_set") return s.set(args[0] ?? {});
+      s.run(String(args[0]), args[1] ?? {}).catch((e) => console.error(`fleet setup: ${(e as Error).message}`));
+      return null;
+    }
     // A new device let into the account (:AgentPair).
     if (op === "pair_status") return (await import("./e2ee")).pairStatus();
     if (op === "pair_approve") return (await import("./e2ee")).pairApprove(args[0], args[1]);
@@ -167,6 +214,7 @@ export class Session extends CloudSession {
 
   override close() {
     super.close();
+    this.unsetup?.();
     this.unfollow?.();
     this.unfollowDay?.();
   }

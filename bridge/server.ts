@@ -916,6 +916,14 @@ if (PEERS) {
 }
 remote.start(PORT, NODE?.sessions, PEERS);
 
+// Fleet in WSL on a Windows PC (wsl.ts): its distro held up while this
+// bridge runs, once its setup is done and not paused.
+if (process.platform === "win32") {
+  const fleet = boards.fleetSetup();
+  fleet.keepAlive().catch((e) => console.error(`fleet: ${(e as Error).message}`));
+  process.on("exit", () => fleet.release());
+}
+
 // The account bound to its Forgejo user at the forge gate, where this
 // machine can be the one to (e2ee.ts's forgeBound).
 import("./e2ee")
