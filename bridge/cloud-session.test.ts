@@ -165,8 +165,13 @@ describe("a session's boards, from the Worker", () => {
     const cloud = new Cloud(link({ socket: () => new WebSocket(`ws://127.0.0.1:1/nothing`) }));
     boards.set("closed", { cards: [] });
     const s = new Session(cloud, () => {});
-    await expect(s.call("subscribe", ["closed", "Closed"])).rejects.toThrow("can't follow board closed");
+    await expect(s.call("subscribe", ["closed", "Closed"])).rejects.toThrow("board closed's socket didn't open");
     expect(cloud.live.has("closed")).toBe(false);
+  });
+
+  it("says the user's own socket failed as itself, not as a board called @user", async () => {
+    const s = new Session(new Cloud(link({ socket: () => new WebSocket(`ws://127.0.0.1:1/nothing`) })), () => {});
+    await expect(s.call("fleet_subscribe", [])).rejects.toThrow("your live socket (/api/live) didn't open");
   });
 
   it("says a page with no machine's clone is nowhere", async () => {

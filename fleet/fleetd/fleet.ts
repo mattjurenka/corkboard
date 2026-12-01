@@ -153,7 +153,7 @@ export const STATE = process.env.CORKBOARD_FLEET_STATE ?? join(homedir(), ".loca
 export const SPAWNS = join(STATE, "spawns");
 // The owner's yes to the Worker's queue, on a host that waits for one: the
 // bridge's setup writes it (any contents), and removing it leaves.
-export const JOINED = join(STATE, "joined");
+export const JOINED = join(STATE, "joined.json");
 export const joined = (m: Manifest) => !m.waitToJoin || existsSync(JOINED);
 // One Claude Code OAuth token per account, from `claude setup-token`, at
 // accounts/<name>; another kind's credential, KEY=value lines

@@ -54,8 +54,8 @@ export const NIXOS_WSL: { readonly [arch: string]: { asset: string; size: number
 export const nixosWslUrl = (asset: string) => `https://github.com/nix-community/NixOS-WSL/releases/download/${NIXOS_WSL_TAG}/${asset}`;
 
 // What fleetd waits for before it claims anything: the user's yes to how
-// much this PC gives, written by the join step. The other half (fleetd's
-// read of it) is fleet/fleetd's; reconcile the name there.
+// much this PC gives, written by the join step. fleetd (fleet.ts's JOINED)
+// asks only that it is there; the contents are the join step's own check.
 export const JOINED_MARKER = `${HOME}/.local/state/corkboard/fleet/joined.json`;
 export type Joined = { v: 1; slots: number; memory: number; at: string };
 

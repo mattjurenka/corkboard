@@ -25,7 +25,7 @@
           nix.settings.experimental-features = [ "nix-command" "flakes" ];
           environment.systemPackages = [ pkgs.curl pkgs.git ];
 
-          # fleetd is the owner's user unit: it runs from boot, logged in or not.
+          # fleetd runs from boot as the owner (a system unit, under WSL), logged in or not.
           users.users.nixos = { uid = 1000; linger = true; extraGroups = [ "kvm" ]; };
           security.polkit.enable = true;
 

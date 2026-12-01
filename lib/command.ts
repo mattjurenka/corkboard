@@ -29,8 +29,7 @@ const HOST: Host = { platform: process.platform, home: homedir(), exists: exists
 // env's variable name (upper case), whatever its case on Windows.
 export function variable(env: Record<string, string | undefined>, name: string, platform = process.platform): string | undefined {
   // keys: the environment's own, matched without case on Windows as it does
-  const key = Object.keys(env).find((k) => (platform === "win32" ? k.toUpperCase() : k) === name);
-  return key === undefined ? undefined : env[key];
+  return Object.entries(env).find(([k]) => (platform === "win32" ? k.toUpperCase() : k) === name)?.[1];
 }
 
 // env with path as its only PATH: on Windows, any Path or path dropped.

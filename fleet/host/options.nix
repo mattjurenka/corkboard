@@ -126,9 +126,10 @@
       description = ''
         Whether fleetd waits for the owner to join the Worker's queue before
         it claims anything from it (or tells the Worker this environment is
-        there): until the file `joined` is in its state dir
-        (~/.local/state/corkboard/fleet/joined, any contents), it runs the
-        CLI's spawns only. Removing the file leaves the queue: what was
+        there): until the file `joined.json` is in its state dir
+        (~/.local/state/corkboard/fleet/joined.json, which the bridge's
+        setup writes; fleetd asks only that it is there), it runs the CLI's
+        spawns only. Removing the file leaves the queue: what was
         claimed and not started goes back, and the environment is forgotten.
         A WSL host waits unless told otherwise.
       '';

@@ -97,12 +97,14 @@ class Live {
     const path = this.key === USER ? "/api/live" : `/api/boards/${encodeURIComponent(this.key)}/live`;
     const ws = this.cloud.link.socket(`${this.cloud.link.cloud.replace(/^http/, "ws")}${path}`, await this.cloud.link.token());
     this.ws = ws;
+    // The user's socket is no board: say which socket it was.
+    const what = this.key === USER ? `your live socket (${path})` : `board ${this.key}'s socket`;
     let timer: ReturnType<typeof setTimeout> | undefined;
     await new Promise<void>((resolve, reject) => {
       ws.onopen = () => resolve();
-      ws.onerror = () => reject(new Error(`corkboard cloud: can't follow board ${this.key}`));
+      ws.onerror = () => reject(new Error(`corkboard cloud: ${what} didn't open`));
       timer = setTimeout(() => {
-        reject(new Error(`corkboard cloud: board ${this.key}'s socket didn't open in 10s`));
+        reject(new Error(`corkboard cloud: ${what} didn't open in 10s`));
         ws.close();
       }, 10_000);
     }).finally(() => clearTimeout(timer));
