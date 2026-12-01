@@ -7,7 +7,7 @@
 // writes queued spawns, and so does fleetd for those it claims from the
 // Worker's queue (queue.ts); fleetd is the only thing that moves them on.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Dict, dict, own } from "../../lib/dict";
@@ -63,6 +63,9 @@ export type Manifest = {
   // (queue.ts), and a brain's spawn its memory. url is still what spawns are
   // given for its /mcp.
   node?: NodeLink;
+  // Whether fleetd waits for the owner to join the Worker's queue (JOINED)
+  // before it claims from it: host.nix's waitToJoin, a WSL host's default.
+  waitToJoin?: true;
   // Forgejo Actions, a VM per job (actions.ts): the instance, a file holding
   // its user's token (write:user), the labels this host runs jobs for (in
   // host mode, in the VM), and the template the job's VM is.
@@ -148,6 +151,10 @@ export const coresOf = (m: Manifest, s: Spawn) => s.cores ?? m.templates[s.templ
 export const MANIFEST = process.env.CORKBOARD_FLEET_MANIFEST ?? "/etc/corkboard/fleet.json";
 export const STATE = process.env.CORKBOARD_FLEET_STATE ?? join(homedir(), ".local/state/corkboard/fleet");
 export const SPAWNS = join(STATE, "spawns");
+// The owner's yes to the Worker's queue, on a host that waits for one: the
+// bridge's setup writes it (any contents), and removing it leaves.
+export const JOINED = join(STATE, "joined");
+export const joined = (m: Manifest) => !m.waitToJoin || existsSync(JOINED);
 // One Claude Code OAuth token per account, from `claude setup-token`, at
 // accounts/<name>; another kind's credential, KEY=value lines
 // (fleet/guest/acp.ts), at accounts/<name>.<kind>. An agent is handed its
@@ -199,6 +206,12 @@ export function write(s: Spawn) {
   const path = join(SPAWNS, `${s.id}.json`);
   writeFileSync(`${path}.tmp`, JSON.stringify(s, null, 2) + "\n");
   renameSync(`${path}.tmp`, path);
+}
+
+// A spawn forgotten here: its file and what it handed back.
+export function remove(id: string) {
+  rmSync(join(SPAWNS, `${id}.json`), { force: true });
+  rmSync(join(SPAWNS, id), { recursive: true, force: true });
 }
 
 // What the agent answered, from Claude Code's JSON output.

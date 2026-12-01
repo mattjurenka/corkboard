@@ -21,6 +21,11 @@
 // has only its templates and offer, and a sealed spawn's task, shell and
 // the secrets it holds are read from the node at its claim, its result and
 // error written back there; the Worker hears only its state.
+//
+// On a host that waits for the owner to join the queue (Manifest.waitToJoin,
+// a WSL host's), none of that happens until fleet.ts's JOINED file is
+// there. What it claimed and hasn't started goes back to the queue when it
+// leaves, and when fleetd stops (fleetd.ts's shutdown).
 
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
@@ -30,7 +35,7 @@ import { host, steady, type Host } from "../../bridge/host";
 import { type Git, newHolder } from "./forge";
 import { nodeFetch } from "./node";
 import { own } from "../../lib/dict";
-import { accountFor, answer, egressOf, manifest, occupancy, OVERHEAD, read, SPAWNS, spawns, write, type Manifest, type Occupancy, type Spawn, type State } from "./fleet";
+import { accountFor, answer, egressOf, joined, manifest, occupancy, OVERHEAD, read, remove, SPAWNS, spawns, write, type Manifest, type Occupancy, type Spawn, type State } from "./fleet";
 
 // This machine's name, unless told otherwise.
 export const ENVIRONMENT = process.env.CORKBOARD_FLEET_ENVIRONMENT ?? hostname();
@@ -136,6 +141,8 @@ export class Queue {
   private nodeTold?: string;
   // Sealed spawns whose words the node hasn't given yet, said once each.
   private unopened = new Set<string>();
+  // Whether the Worker has been told this environment left its queue.
+  private left = false;
 
   start() {
     void this.connect();
@@ -183,6 +190,11 @@ export class Queue {
       if (active) this.running = { ...occupancy(manifest(), spawns(), active), host: host() };
       if (this.running && told(this.running) !== this.told) this.dirty = true;
       await this.report();
+      if (!joined(manifest())) {
+        await this.leave();
+        return this.say(undefined);
+      }
+      this.left = false;
       if (this.dirty || Date.now() - this.lastLook > TELL_EVERY) {
         this.dirty = false;
         this.lastLook = Date.now();
@@ -192,6 +204,48 @@ export class Queue {
     } catch (e) {
       this.say(String((e as Error).message ?? e));
     }
+  }
+
+  // Out of the queue, on a host that waits to be joined to it and isn't
+  // (fleet.ts's joined): what it claimed and hasn't started goes back, and
+  // the Worker forgets this environment, once, so nothing is placed here
+  // that nothing would claim. Joined again, the next step says it all anew.
+  private async leave() {
+    await this.release();
+    if (this.left) return;
+    // 404: it was never there.
+    const r = await api("DELETE", `/api/fleet/environments/${ENVIRONMENT}`);
+    if (r.status >= 400 && r.status !== 404) throw new Error(`leaving the queue: ${r.json.error ?? r.status}`);
+    this.left = true;
+    this.dirty = true;
+    this.told = this.nodeTold = undefined;
+  }
+
+  // What it claimed and hasn't started, given back. The Worker still has
+  // each as queued (a claim only marks it claimed, and this environment may
+  // claim it again), so here it's forgotten and its grants are ended, and
+  // the next look, by this fleetd or the next, claims it afresh. For a
+  // fleetd stopping, or leaving the queue.
+  async release() {
+    for (const s of spawns()) {
+      if (!s.remote || s.state !== "queued") continue;
+      await this.endGrants(s);
+      remove(s.id);
+      this.unopened.delete(s.id);
+      console.log(`${s.id}: given back to the queue`);
+    }
+  }
+
+  // Its grants ended: its forge grant, and its card or session token and
+  // its brain's, each where it came from (the node's, or the Worker's).
+  private async endGrants(s: Spawn) {
+    const r = s.remote!;
+    if (r.git) await nodeApi(manifest(), "DELETE", `/fleet/spawns/${s.id}/git`).catch((e) => console.error(`${s.id}: its git grant: ${(e as Error).message}`));
+    for (const [t, node] of [
+      [r.token, r.node],
+      [r.brainToken, r.memory],
+    ] as const)
+      if (t) await (node ? nodeApi(manifest(), "DELETE", "/grants", { token: t }) : api("POST", "/api/tokens/revoke", { token: t })).catch(() => {});
   }
 
   // What this environment runs (its templates, what its slots may reach,
@@ -344,7 +398,7 @@ export class Queue {
   // Each spawn from the queue whose state the Worker hasn't heard yet. One
   // that's over has its commits fetched into its repo first (as fleet/<id>),
   // and its tokens revoked after.
-  private async report() {
+  async report() {
     for (const s of spawns()) {
       if (!s.remote || s.state === "queued" || s.reported === s.state) continue;
       const over = s.state !== "running";
@@ -375,15 +429,9 @@ export class Queue {
       // 404: the Worker has forgotten it, so there's no one to tell, and it mustn't hold up the rest.
       if (r.status === 404) console.error(`fleetd: ${s.id}: the queue has no such spawn; it's taken as told`);
       else if (r.status >= 400 && r.status !== 409) throw new Error(`reporting ${s.id}: ${r.json.error ?? r.status}`);
-      if (over && s.remote.git) await nodeApi(manifest(), "DELETE", `/fleet/spawns/${s.id}/git`).catch((e) => console.error(`${s.id}: its git grant: ${(e as Error).message}`));
       const { secrets: _, git: __, ...kept } = s.remote;
       const remote = over ? { ...kept, token: null, ...(s.remote.brainToken !== undefined && { brainToken: "" }) } : s.remote;
-      if (over)
-        for (const [t, node] of [
-          [s.remote.token, s.remote.node],
-          [s.remote.brainToken, s.remote.memory],
-        ] as const)
-          if (t) await (node ? nodeApi(manifest(), "DELETE", "/grants", { token: t }) : api("POST", "/api/tokens/revoke", { token: t })).catch(() => {});
+      if (over) await this.endGrants(s);
       write({ ...read(s.id)!, reported: s.state, remote });
     }
   }
