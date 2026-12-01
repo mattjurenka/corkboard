@@ -87,6 +87,12 @@ export class Keystore {
     return existsSync(join(this.dir, "root.json")) && existsSync(join(this.dir, "device.json"));
   }
 
+  // Either of them: an account half there is still one, not a place to
+  // make another over (its root.json would go).
+  started() {
+    return existsSync(join(this.dir, "root.json")) || existsSync(join(this.dir, "device.json"));
+  }
+
   needsPassphrase() {
     return readJson<RootFile>(join(this.dir, "root.json"))?.kek === "scrypt";
   }

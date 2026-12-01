@@ -891,7 +891,9 @@ Bun.serve<Session>({
   },
 });
 
-console.log(`corkboard on ${ORIGIN ?? `http://${HOST.includes(":") ? `[${HOST}]` : HOST}:${PORT}`}/${TOKEN ? `#token=${TOKEN}` : ""}`);
+// The token only to a terminal: the app's bridge writes to bridge.log, and
+// the app has the token already.
+console.log(`corkboard on ${ORIGIN ?? `http://${HOST.includes(":") ? `[${HOST}]` : HOST}:${PORT}`}/${TOKEN && !process.env.CORKBOARD_PARENT_PID ? `#token=${TOKEN}` : ""}`);
 
 // Started by the desktop app (app/bridge.js): gone when it is, however it went.
 const PARENT = Number(process.env.CORKBOARD_PARENT_PID);

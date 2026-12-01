@@ -29,7 +29,7 @@
 import { app, BrowserWindow, dialog, Menu, net, session, shell } from "electron";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
-import { bundledGit, bundledRg, loginPath, startBridge, which } from "./bridge.js";
+import { bundledGit, bundledRg, loginPath, startBridge, which, withPath } from "./bridge.js";
 
 function parse(argv) {
   const args = { name: "corkboard", title: undefined, url: undefined, one: false };
@@ -236,7 +236,7 @@ function installClaude(win) {
   installing = true;
   win.loadURL(page("installing claude code…"));
   let out = "";
-  const proc = spawn(INSTALL[0], INSTALL[1], { env: { ...process.env, PATH: path }, windowsHide: true });
+  const proc = spawn(INSTALL[0], INSTALL[1], { env: withPath(process.env, path), windowsHide: true });
   proc.stdout.on("data", (d) => (out += d));
   proc.stderr.on("data", (d) => (out += d));
   let ended = false;

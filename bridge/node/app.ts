@@ -107,6 +107,10 @@ function kept(n: StartedNode, file: string, name: string, scope: "assistant" | "
 
 export async function startAppNode(): Promise<AppNode | undefined> {
   const store = new Keystore();
+  if (!store.exists() && store.started()) {
+    console.error(`node: ${store.dir} has root.json or device.json without the other; no account is made over it, and memory isn't served`);
+    return;
+  }
   if (!store.exists()) {
     const { account } = await localAccount();
     console.log(`node: made the account ${account} on this machine (corkboard-bridge e2ee phrase shows its recovery phrase)`);

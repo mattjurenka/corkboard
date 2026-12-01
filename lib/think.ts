@@ -15,6 +15,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type Command, command } from "./command";
 import { hasKey, own } from "./dict";
 
 export type Model = { provider: "claude"; model?: string } | { provider: "openai"; model: string; base: string };
@@ -146,7 +147,13 @@ function claude(o: ThinkOptions, model: { model?: string }, system: string): Pro
   const env: Record<string, string | undefined> = { ...process.env, CORKBOARD_NO_MEMORY: "1" };
   if (o.key) env[o.key.startsWith("sk-ant-oat") ? "CLAUDE_CODE_OAUTH_TOKEN" : "ANTHROPIC_API_KEY"] = o.key;
   return new Promise<Thought>((resolve, reject) => {
-    const child = spawn("claude", args, { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"] });
+    let cmd: Command;
+    try {
+      cmd = command("claude", args, env);
+    } catch (e) {
+      return reject(new Error(`claude: ${(e as Error).message}`));
+    }
+    const child = spawn(cmd.file, cmd.args, { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"], windowsVerbatimArguments: cmd.verbatim, windowsHide: true });
     let out = "", err = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));

@@ -103,6 +103,7 @@ async function signedIn(args: string[]) {
 
 function refuseTwice() {
   if (store.exists()) throw new Error(`this machine is already in an account (${store.dir}); it has one at a time`);
+  if (store.started()) throw new Error(`this machine has half an account (${store.dir}: root.json or device.json without the other); nothing's made over it`);
 }
 
 async function keep(root: Uint8Array, device: Device, cert: Signed<DeviceCert>, name: string, args: string[], relay: string | null = CLOUD) {

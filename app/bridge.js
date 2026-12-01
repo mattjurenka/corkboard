@@ -35,6 +35,16 @@ export function loginPath() {
   return [path, ...extra.filter((d) => !have.has(d) && existsSync(d))].filter(Boolean).join(delimiter);
 }
 
+// The environment with path as its PATH. On Windows process.env's copy has
+// Path, and one with PATH as well has both, the child's pick of them the
+// block's order's: so any other case of it is dropped.
+export function withPath(env, path) {
+  const out = {};
+  for (const [k, v] of Object.entries(env)) if ((WIN ? k.toUpperCase() : k) !== "PATH") out[k] = v;
+  out.PATH = path;
+  return out;
+}
+
 // Where name is on path, if it is.
 export function which(name, path) {
   const exts = WIN ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
@@ -117,9 +127,7 @@ export async function startBridge({ resources, profile, path, git, onExit }) {
   const proc = spawn(join(dir, exe("corkboard-bridge")), [], {
     cwd: homedir(),
     env: {
-      ...process.env,
-      ...git,
-      PATH: path,
+      ...withPath({ ...process.env, ...git }, path),
       CORKBOARD_HOST: "127.0.0.1",
       CORKBOARD_PORT: String(port),
       CORKBOARD_TOKEN: token,
