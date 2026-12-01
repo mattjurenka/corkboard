@@ -34,7 +34,7 @@ import { lookup } from "node:dns/promises";
 import { request } from "node:https";
 import { isIP } from "node:net";
 import { Readable } from "node:stream";
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { type Dict, dict } from "../../lib/dict";
 import { random } from "../../lib/e2ee/keys";
@@ -74,7 +74,9 @@ type Client = {
 // A minted grant may be a brain's (`brain`): its agent, whose memory is that
 // brain's, goals and all. One held to a board names it, its card or spawn and
 // its agent, and goes when it expires (every node drops it then, so none
-// drops it early for a token it hasn't heard of yet).
+// drops it early for a token it hasn't heard of yet). `drive`: the person
+// let it message and answer their sessions (talk.ts's send_session and
+// answer_session), not just read them.
 type Grant = {
   id: string;
   client: string;
@@ -88,6 +90,7 @@ type Grant = {
   spawn?: string;
   agent?: string;
   expires?: number;
+  drive?: true;
 };
 type CodeRow = { grant: Grant; redirect_uri: string; challenge: string; expires: number };
 type TokenRow = { grant: string; kind: "access" | "refresh"; expires: number };
@@ -125,7 +128,7 @@ export class OAuthError extends Error {
   }
 }
 
-export type Caller = { scope: Kind; agent: string; grant: string; resource: string | null; brain?: string; board?: string; card?: string; spawn?: string };
+export type Caller = { scope: Kind; agent: string; grant: string; resource: string | null; brain?: string; board?: string; card?: string; spawn?: string; drive?: true };
 
 // How a client id document is looked up and fetched: the system's, or a
 // test's. The fetch is given the addresses the lookup found and were checked.
@@ -145,10 +148,24 @@ export class OAuthStore {
     private net: Net = {},
   ) {}
 
+  // The file's text as last read or written, by its inode and mtime: it's
+  // read on every request (verify), and on a busy disk a read that misses
+  // the cache holds up the bridge's loop. Another process may write it, so
+  // a stat says whether it's still the one.
+  private text?: { at: string; text: string };
+
+  private stamp(path = this.path): string | undefined {
+    const st = statSync(path, { bigint: true, throwIfNoEntry: false });
+    return st && `${st.ino}:${st.mtimeNs}:${st.size}`;
+  }
+
   private read(): File {
     let f: File;
     try {
-      const j = JSON.parse(readFileSync(this.path, "utf8")) as File;
+      const at = this.stamp();
+      if (at === undefined) throw new Error("none");
+      if (this.text?.at !== at) this.text = { at, text: readFileSync(this.path, "utf8") };
+      const j = JSON.parse(this.text.text) as File;
       f = { ...j, clients: dict(j.clients), grants: dict(j.grants), codes: dict(j.codes), tokens: dict(j.tokens) };
     } catch {
       f = { v: 1, clients: dict(), grants: dict(), codes: dict(), tokens: dict(), approvals: [] };
@@ -224,10 +241,16 @@ export class OAuthStore {
 
   private save(f: File) {
     mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
-    const tmp = `${this.path}.tmp`;
-    writeFileSync(tmp, JSON.stringify(f, null, 1), { mode: 0o600 });
+    // This process's own, so another's write can't mix into it.
+    const tmp = `${this.path}.tmp.${process.pid}`;
+    const text = JSON.stringify(f, null, 1);
+    writeFileSync(tmp, text, { mode: 0o600 });
+    chmodSync(tmp, 0o600);
+    // The stamp is the tmp's, which the rename keeps: one taken after could
+    // be another process's write, cached against this text.
+    const at = this.stamp(tmp);
     renameSync(tmp, this.path);
-    chmodSync(this.path, 0o600);
+    this.text = at === undefined ? undefined : { at, text };
   }
 
   // Written even when fn throws, so a code spent on a failed exchange stays spent.
@@ -375,10 +398,11 @@ export class OAuthStore {
     return consent;
   }
 
-  // The client's code, once the person approved.
-  approve(c: Consent, origin: string): string {
+  // The client's code, once the person approved; drive, if they let it
+  // drive their sessions too.
+  approve(c: Consent, origin: string, drive = false): string {
     const code = newToken("cbo_");
-    const grant: Grant = { id: b64url(random(12)), client: c.client.id, name: c.client.name, scope: c.scope, resource: c.resource, created: Date.now() };
+    const grant: Grant = { id: b64url(random(12)), client: c.client.id, name: c.client.name, scope: c.scope, resource: c.resource, created: Date.now(), ...(drive ? { drive: true } : {}) };
     this.change((f) => {
       f.codes[sha(code)] = { grant, redirect_uri: c.redirect_uri, challenge: c.challenge, expires: Date.now() + CODE_TTL };
       if (f.clients[c.client.id]) f.clients[c.client.id].used = Date.now();
@@ -458,15 +482,16 @@ export class OAuthStore {
       ...(grant.board ? { board: grant.board } : {}),
       ...(grant.card ? { card: grant.card } : {}),
       ...(grant.spawn ? { spawn: grant.spawn } : {}),
+      ...(grant.drive ? { drive: true } : {}),
     };
   }
 
   // A long-lived token for a client of the user's own (the phone), made on
   // the node's own machine: no consent, since being here is the proof.
-  mint(name: string, days: number, scope: Scope = "owner", brain?: string): string {
+  mint(name: string, days: number, scope: Scope = "owner", brain?: string, drive = false): string {
     const access = newToken("cbn_");
     this.change((f) => {
-      const grant: Grant = { id: b64url(random(12)), client: "cli", name, scope, resource: null, created: Date.now(), ...(brain ? { brain } : {}) };
+      const grant: Grant = { id: b64url(random(12)), client: "cli", name, scope, resource: null, created: Date.now(), ...(brain ? { brain } : {}), ...(drive ? { drive: true } : {}) };
       f.grants[grant.id] = grant;
       f.tokens[sha(access)] = { grant: grant.id, kind: "access", expires: Date.now() + days * 86_400_000 };
     });

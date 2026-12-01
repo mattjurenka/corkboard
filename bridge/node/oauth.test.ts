@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, setSystemTime } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -84,11 +84,12 @@ const ask = (client_id: string, redirect_uri: string, more: Record<string, strin
   new URLSearchParams({ response_type: "code", client_id, redirect_uri, code_challenge: challenge, code_challenge_method: "S256", ...more });
 const later = (ms: number) => setSystemTime(new Date(Date.now() + ms));
 
-// Through the consent page, approved with a fresh approval code: the client's code.
+// Through the consent page, approved with a fresh approval code (and the
+// sessions' box ticked, with drive): the client's code.
 async function consent(n: Awaited<ReturnType<typeof setup>>, client_id: string, redirect: string, more: Record<string, string> = {}) {
   const page = await (await n.call(`/authorize?${ask(client_id, redirect, more)}`)).text();
   const request = page.match(/name="request" value="([^"]+)"/)![1];
-  return { request, approve: async () => new URL((await n.call("/authorize", form({ request, code: n.oauth.newApproval(), action: "approve" }))).headers.get("Location")!).searchParams.get("code")! };
+  return { request, approve: async (drive = false) => new URL((await n.call("/authorize", form({ request, code: n.oauth.newApproval(), action: "approve", ...(drive ? { drive: "1" } : {}) }))).headers.get("Location")!).searchParams.get("code")! };
 }
 
 // The fetch the node makes: to the addresses the check found, whatever the
@@ -225,11 +226,42 @@ describe("a confidential client", () => {
     expect(await Bun.file(join(n.dir, "oauth.json")).text()).not.toContain(c.client_secret);
   });
 
+  it("drives the user's sessions only when the box was ticked, and so after a refresh", async () => {
+    const c = await register("client_secret_post");
+    const token = async (drive: boolean) => {
+      const code = await (await consent(n, c.client_id, redirect)).approve(drive);
+      return (await (await exchange(code, c.client_id, { secret: c.client_secret })).json()) as { access_token: string; refresh_token: string };
+    };
+    expect(n.oauth.verify((await token(false)).access_token, ORIGIN)?.drive).toBeUndefined();
+    // A wrong code gives the page back with the box as it was.
+    const { request } = await consent(n, c.client_id, redirect);
+    expect(await (await n.call("/authorize", form({ request, code: "WRONG", action: "approve", drive: "1" }))).text()).toContain('value="1" checked');
+    const yes = await token(true);
+    expect(n.oauth.verify(yes.access_token, ORIGIN)?.drive).toBe(true);
+    const again = (await (await n.call("/token", form({ grant_type: "refresh_token", refresh_token: yes.refresh_token, client_id: c.client_id, client_secret: c.client_secret }))).json()) as { access_token: string };
+    expect(n.oauth.verify(again.access_token, ORIGIN)?.drive).toBe(true);
+  });
+
   it("may send its secret in the body", async () => {
     const c = await register("client_secret_post");
     const code = await (await consent(n, c.client_id, redirect)).approve();
     expect(await error(await exchange(code, c.client_id, { secret: "nope" }))).toEqual([401, "invalid_client"]);
     expect((await exchange(code, c.client_id, { secret: c.client_secret })).status).toBe(200);
+  });
+
+  // The file as last read is kept, but another process's write is seen.
+  it("is known to another store on the file, and gone from this one once that one drops it", async () => {
+    const c = await register("client_secret_post");
+    const code = await (await consent(n, c.client_id, redirect)).approve();
+    const t = (await (await exchange(code, c.client_id, { secret: c.client_secret })).json()) as { access_token: string };
+    expect(n.oauth.verify(t.access_token, ORIGIN)?.scope).toBe("assistant");
+    const path = join(n.dir, "oauth.json");
+    expect(new OAuthStore(path).verify(t.access_token, ORIGIN)?.scope).toBe("assistant");
+    const f = JSON.parse(await Bun.file(path).text());
+    f.tokens = {};
+    writeFileSync(`${path}.other`, JSON.stringify(f));
+    renameSync(`${path}.other`, path);
+    expect(n.oauth.verify(t.access_token, ORIGIN)).toBeUndefined();
   });
 
   it("is no client with a Basic header that names it and no secret", async () => {

@@ -112,7 +112,7 @@ async function keep(root: Uint8Array, device: Device, cert: Signed<DeviceCert>, 
 }
 
 // An account on this machine only, its key in the keychain: what init
-// --local makes, and the bridge when it starts with none (node/app.ts).
+// --local makes, and the first start's page when it's asked to (onboarding.ts).
 export async function localAccount(name = hostname(), pass?: string) {
   refuseTwice();
   const root = newRoot();
@@ -177,6 +177,20 @@ function printPhrase(root: Uint8Array, heading: string) {
   console.log();
 }
 
+// This machine back into the account whose phrase it is: recover, and the
+// first start's page (onboarding.ts).
+export async function recoverAccount(phrase: string, name = hostname(), pass?: string) {
+  refuseTwice();
+  const root = fromPhrase(phrase);
+  const keys = accountKeys(root);
+  const device = newDevice();
+  const cert = certify(keys, device, name);
+  await relayFor(device, cert).signIn();
+  await store.saveRoot(root, pass);
+  store.saveDevice(CLOUD, name, device, cert);
+  return keys.id;
+}
+
 async function recover(args: string[]) {
   refuseTwice();
   const name = option(args, "--name") ?? hostname();
@@ -186,26 +200,36 @@ async function recover(args: string[]) {
     if (!line.trim()) break;
     phrase += " " + line;
   }
-  const root = fromPhrase(phrase);
-  const keys = accountKeys(root);
+  const account = await recoverAccount(phrase, name, passphrase(args, true));
+  console.log(`This machine (${name}) is a device of ${account} again.`);
+}
+
+// This machine into an account another device approves: pair, and the
+// first start's page. The account can't have been made here meanwhile.
+export async function joinAccount(ui: Parameters<typeof pairNew>[3], name = hostname(), pass?: string) {
+  refuseTwice();
   const device = newDevice();
-  const cert = certify(keys, device, name);
-  await relayFor(device, cert).signIn();
-  await keep(root, device, cert, name, args);
-  console.log(`This machine (${name}) is a device of ${keys.id} again.`);
+  const got = await pairNew(relayFor(), device, name, ui);
+  refuseTwice();
+  await store.saveRoot(got.root, pass);
+  store.saveDevice(CLOUD, name, device, got.cert);
+  await relayFor(device, got.cert).signIn();
+  return got.cert.body.account;
 }
 
 async function pair(args: string[]) {
   refuseTwice();
   const name = option(args, "--name") ?? hostname();
-  const device = newDevice();
-  const got = await pairNew(relayFor(), device, name, {
-    show: (code, qr) => console.log(`On a device that's in the account, run Pair a device (:AgentPair) in corkboard and type:\n\n  ${showCode(code)}\n\n(or scan: ${qr})\nWaiting...`),
-    confirm: async (sas) => yes(`The other device shows a six-digit code. Is it ${sas}?`),
-  });
-  await keep(got.root, device, got.cert, name, args);
-  await relayFor(device, got.cert).signIn();
-  console.log(`This machine (${name}) is a device of ${got.cert.body.account}.`);
+  const pass = passphrase(args, true);
+  const account = await joinAccount(
+    {
+      show: (code, qr) => console.log(`On a device that's in the account, run Pair a device (:AgentPair) in corkboard and type:\n\n  ${showCode(code)}\n\n(or scan: ${qr})\nWaiting...`),
+      confirm: async (sas) => yes(`The other device shows a six-digit code. Is it ${sas}?`),
+    },
+    name,
+    pass,
+  );
+  console.log(`This machine (${name}) is a device of ${account}.`);
 }
 
 async function approveCode(args: string[]) {
@@ -640,14 +664,33 @@ async function relayDevice(args: string[]) {
   console.log(JSON.stringify(cert));
 }
 
-// The same, for the Fleet tab's setup of fleet in WSL (wsl.ts): signed by
-// the bridge, for the device the distro's fleetd made.
-export async function relayCert(device: string, box: string, name: string, pass?: string): Promise<Signed<DeviceCert>> {
+// The same from the editor: a fleet host's relay-only device, signed here
+// for the account this machine is in. Add a fleet host pastes what the host
+// printed (fleetCertify); the Fleet tab's setup of fleet in WSL (wsl.ts) has
+// the id and box key from the distro's fleetd.
+export async function fleetCert(device: string, box: string, name: string, pass?: string, at: { store: Keystore; relay: string } = { store, relay: CLOUD }): Promise<Signed<DeviceCert>> {
   if (!KEY.test(device) || !KEY.test(box)) throw new Error("that isn't a device's id and box key");
-  const d = store.device();
-  if (!d || !store.exists() || d.relay !== CLOUD) throw new Error("this machine isn't in an account on the relay");
-  const root = await store.root(pass || process.env.CORKBOARD_E2EE_PASSPHRASE);
+  const d = at.store.device();
+  if (!d || !at.store.exists() || d.relay !== at.relay) throw new Error("this machine isn't in an account a fleet host can join");
+  const root = await at.store.root(pass || process.env.CORKBOARD_E2EE_PASSPHRASE);
   return certify(accountKeys(root), { id: device, box: fromB64url(box) }, name, Date.now(), "relay");
+}
+
+// boards.ts's fleet_certify: said is what `corkboard-fleet device` printed
+// on the host, or just its id and box key: the first key in it, and the
+// first after that isn't the id again. The cert is handed back to be pasted
+// there, as the command that keeps it (in the file the host named, if it
+// named one); nothing's published.
+export async function fleetCertify(said: string, pass?: string, at: { store: Keystore; relay: string } = { store, relay: CLOUD }): Promise<{ device: string; name: string; cert: string; command: string }> {
+  said = String(said ?? "");
+  const keys = said.split(/[^A-Za-z0-9_-]+/).filter((w) => KEY.test(w));
+  const device = keys[0];
+  const box = keys.find((k) => k !== device);
+  if (!device || !box) throw new Error("that has no device in it: paste what corkboard-fleet device printed on the host");
+  const name = /--name\s+([\w.-]{1,64})/.exec(said)?.[1] ?? "fleetd";
+  const cert = JSON.stringify(await fleetCert(device, box, name, pass, at));
+  const file = /device cert ([\w./-]+) </.exec(said)?.[1];
+  return { device, name, cert, command: `corkboard-fleet device cert${file ? ` ${file}` : ""} <<'EOF'\n${cert}\nEOF` };
 }
 
 export async function cli(args: string[]) {

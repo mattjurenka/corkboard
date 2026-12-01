@@ -18,6 +18,7 @@
 // mcp_config); a call can name another repository.
 
 import type { ToForge } from "./git";
+import { FOLLOWS } from "../forge-git";
 
 // branch and repo: the caller's, owner/repo, when its session told them.
 // user: the user's own call (review.lua's approve), which merges without a review.
@@ -175,11 +176,31 @@ export const PR_TOOLS: Record<string, PrTool> = {
       const pr = await api(c, `/repos/${repo}/pulls/${n}`);
       if (pr.merged) throw new Error(`#${n} is merged already`);
       if (pr.state !== "open") throw new Error(`#${n} is closed`);
+      // A repository whose main is kept on GitHub (forge-git.ts's FOLLOWS): a merge here would part from it.
+      const topics = (await api(c, `/repos/${repo}`)).topics ?? [];
+      if (topics.includes(FOLLOWS)) throw new Error(`${repo} follows another remote, where its ${pr.base.ref} is kept and teammates work, so nothing merges here: once #${n} is approved, push ${pr.head.ref} to that remote (git config corkboard.upstream names it) and open its pull request there, or leave that to the user`);
       if (!pr.mergeable) throw new Error(`#${n} doesn't merge cleanly; merge ${pr.base.ref} into ${pr.head.ref}, push, and ask for another review`);
       const why = !c.user && blocked(pr, await verdicts(c, repo, n));
       if (why) throw new Error(`#${n} can't be merged yet: ${why}`);
       await post(c, `/repos/${repo}/pulls/${n}/merge`, { Do: "merge", delete_branch_after_merge: true, head_commit_id: pr.head.sha });
       return { number: n, merged: true, into: pr.base.ref, sha: pr.head.sha };
+    },
+  },
+  close_pr: {
+    description:
+      "Close a pull request without merging it, saying why on it: one of your own a later one replaces, or one the user asked you to close. Its branch stays, so it can be opened again.",
+    properties: { number: num("Its number, from list_prs"), why: str("Why it's closed, left on it as a comment"), repo: repoArg },
+    required: ["number", "why"],
+    run: async (a, c) => {
+      const repo = repoOf(a, c);
+      const n = number(a);
+      const why = String(a.why ?? "").trim();
+      if (!why) throw new Error("say why it's closed");
+      const pr = await api(c, `/repos/${repo}/pulls/${n}`);
+      if (pr.merged) throw new Error(`#${n} is merged already`);
+      if (pr.state !== "open") throw new Error(`#${n} is closed already`);
+      await post(c, `/repos/${repo}/issues/${n}/comments`, { body: why });
+      return brief(await api(c, `/repos/${repo}/pulls/${n}`, { method: "PATCH", body: JSON.stringify({ state: "closed" }) }));
     },
   },
 };
