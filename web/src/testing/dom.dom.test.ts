@@ -41,11 +41,14 @@ describe("dom.ts", () => {
   });
 
   test("DOMPurify as in a browser", () => {
-    expect(DOMPurify.isSupported).toBe(true);
-    expect(DOMPurify.sanitize('<p>a</p><img src=x onerror=alert(1)><script>x</script><a href="javascript:x">l</a><b>b</b>')).toBe(
+    // One of its own: the shared one has the hooks of whatever the process
+    // loaded before (Viewers.tsx's relative images, as data-src).
+    const purify = DOMPurify(window);
+    expect(purify.isSupported).toBe(true);
+    expect(purify.sanitize('<p>a</p><img src=x onerror=alert(1)><script>x</script><a href="javascript:x">l</a><b>b</b>')).toBe(
       '<p>a</p><img src="x"><a>l</a><b>b</b>',
     );
-    expect(DOMPurify.sanitize("<x-y>kept</x-y><template><script>1</script><i>t</i></template>")).toBe("kept<template><i>t</i></template>");
+    expect(purify.sanitize("<x-y>kept</x-y><template><script>1</script><i>t</i></template>")).toBe("kept<template><i>t</i></template>");
   });
 
   test("executable finds what runs in markup that isn't sanitised", () => {
