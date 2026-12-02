@@ -342,3 +342,18 @@ test("fleetd stopping as the machine goes down stops its slots, and says each fa
   expect(fleet.read(c.id)!.state).toBe("queued");
   expect(said).toEqual(["release", "report"]);
 });
+
+test("with no device file yet, fleetd says so once and waits for it", async () => {
+  const file = join(mkdtempSync(join(tmpdir(), "fleetd-dev-")), "device.json");
+  const lines: string[] = [];
+  let done = false;
+  const w = fleetd.waitForDevice(file, 5, (l) => lines.push(l)).then(() => (done = true));
+  await new Promise((r) => setTimeout(r, 40));
+  expect(done).toBe(false);
+  expect(lines).toHaveLength(1);
+  writeFileSync(file, "{}");
+  await w;
+  expect(lines).toHaveLength(2);
+  await fleetd.waitForDevice(file, 5, (l) => lines.push(l));
+  expect(lines).toHaveLength(2);
+});

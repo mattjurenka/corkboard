@@ -248,9 +248,20 @@ export async function shutdown(queue?: Pick<Queue, "release" | "report">) {
   await queue.report();
 }
 
+// Not enrolled until the setup's device step writes file: one line, then
+// quiet until it's there (the Worker's tokens come from it, so every
+// look before would only fail with ENOENT).
+export async function waitForDevice(file: string, every = 2000, log: (s: string) => void = console.log) {
+  if (existsSync(file)) return;
+  log(`fleetd: not enrolled yet (no ${file}); waiting for it`);
+  while (!existsSync(file)) await new Promise((done) => setTimeout(done, every));
+  log("fleetd: enrolled");
+}
+
 // Run, not imported by a test.
 if (import.meta.main) {
   console.log("fleetd: watching", SPAWNS);
+  if (manifest().node?.device) await waitForDevice(manifest().node!.device!);
   // The Worker knows fleetd by its relay-only device.
   if (manifest().node?.device) useDevice(manifest().node!.device!);
   // The manifest's assistants as it is now: one added later waits for a restart.
