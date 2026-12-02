@@ -43,6 +43,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { command, which } from "../lib/command";
 import type { ToForge } from "./node/git";
 
 export const FORGE = "corkboard://forge/";
@@ -200,9 +201,9 @@ export function githubRepo(url: string): string | undefined {
 // A command that isn't git (gh): not there is one more way to fail.
 async function run(cmd: string[], ms = 30_000): Promise<Ran> {
   try {
-    const exe = Bun.which(cmd[0], { PATH: process.env.PATH ?? "" });
-    if (!exe) return { ok: false, out: "", err: `${cmd[0]} isn't on this machine` };
-    const p = Bun.spawn([exe, ...cmd.slice(1)], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env } });
+    if (!which(cmd[0], process.env)) return { ok: false, out: "", err: `${cmd[0]} isn't on this machine` };
+    const run = command(cmd[0], cmd.slice(1), process.env);
+    const p = Bun.spawn([run.file, ...run.args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env } });
     const timer = setTimeout(() => p.kill(), ms);
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]).finally(() => clearTimeout(timer));
     return { ok: code === 0, out: out.trim(), err: err.trim() || `${cmd[0]}: exit ${code}` };

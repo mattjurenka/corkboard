@@ -13,6 +13,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
+import { launch } from "../command";
 import { Transcript } from "./transcript";
 
 // An MCP server, as session/new takes one.
@@ -108,8 +109,9 @@ export class AcpSession {
   closed = false;
 
   constructor(private o: Options) {
-    const [exe, ...args] = o.spec.command;
-    this.proc = spawn(exe, args, { cwd: o.cwd, env: { ...process.env, ...o.spec.env }, stdio: ["pipe", "pipe", "pipe"] });
+    const env = { ...process.env, ...o.spec.env };
+    const run = launch(o.spec.command, env);
+    this.proc = spawn(run.file, run.args, { cwd: o.cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsVerbatimArguments: run.verbatim });
     this.proc.stdout!.setEncoding("utf8");
     this.proc.stdout!.on("data", (chunk: string) => this.read(chunk));
     const stderr = this.proc.stderr!;
@@ -126,7 +128,7 @@ export class AcpSession {
         if (this.exited) return;
         this.exited = true;
         clearTimeout(wait);
-        this.ended(new Error(`${exe} exited${code === null ? "" : ` with status ${code}`}`));
+        this.ended(new Error(`${o.spec.command[0]} exited${code === null ? "" : ` with status ${code}`}`));
         o.exit?.(code);
       };
       if (heard) return end();

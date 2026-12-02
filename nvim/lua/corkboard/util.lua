@@ -107,6 +107,51 @@ function M.same_path(a, b, win)
   return a ~= nil and b ~= nil and M.path_id(a, win) == M.path_id(b, win)
 end
 
+-- name's program, as lib/command.ts's which() finds it: on the PATH, else in
+-- ~/.local/bin. On Windows an .exe or .com first, then the other PATHEXT
+-- ones, and never the bare name: npm leaves an extensionless sh script
+-- beside claude.cmd, which Windows can't run. nil if none. o (for tests):
+-- win, path, pathext, home, exists(file).
+function M.which(name, o)
+  o = o or {}
+  local win = o.win
+  if win == nil then win = windows end
+  local exists = o.exists or function(f) return vim.uv.fs_stat(f) ~= nil end
+  local home = o.home or vim.uv.os_homedir()
+  local slash = win and "\\" or "/"
+  local function join(d, f) return (d:gsub("[\\/]+$", "")) .. slash .. f end
+  local dirs = vim.split(o.path or vim.env.PATH or "", win and ";" or ":", { plain = true, trimempty = true })
+  table.insert(dirs, join(join(home, ".local"), "bin"))
+  if not win then
+    for _, d in ipairs(dirs) do
+      if exists(join(d, name)) then return join(d, name) end
+    end
+    return nil
+  end
+  local bin, rest = {}, {}
+  for _, e in ipairs(vim.split(o.pathext or vim.env.PATHEXT or ".COM;.EXE;.BAT;.CMD", ";", { plain = true, trimempty = true })) do
+    e = e:lower()
+    table.insert((e == ".exe" or e == ".com") and bin or rest, e)
+  end
+  for _, group in ipairs({ bin, rest }) do
+    for _, d in ipairs(dirs) do
+      for _, e in ipairs(group) do
+        if exists(join(d, name .. e)) then return join(d, name .. e) end
+      end
+    end
+  end
+  return nil
+end
+
+-- What to run for name: on Windows which()'s, never Neovim's own search
+-- (exepath can answer with npm's extensionless script); elsewhere name
+-- itself if it's executable, nil if not.
+function M.program(name, win)
+  if win == nil then win = windows end
+  if win then return M.which(name, { win = true }) end
+  return vim.fn.executable(name) == 1 and name or nil
+end
+
 -- Whether path is inside dir. On Windows either may have either separator
 -- (git's are /, the OS's \), so both are made /.
 function M.is_under(path, dir_)

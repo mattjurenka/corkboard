@@ -84,7 +84,8 @@ function M.start(opts)
     return nil
   end
   local exe = opts.attach and opts.attach[1] or opts.via and opts.via[1] or kind.exe
-  if vim.fn.executable(exe) == 0 then
+  local program = require("corkboard.util").program(exe)
+  if not program then
     -- No agent here yet: the page's Agents screen, rather than an error.
     if exe == kind.exe then
       require("corkboard.agent").install()
@@ -120,6 +121,9 @@ function M.start(opts)
     return require("corkboard.acp").start(buf, kind, opts)
   end
   local cmd, kind_env, account = kind.command(opts)
+  -- Run what was found, by its path: on Windows a bare name is looked for
+  -- by Neovim, which can find npm's script that can't run.
+  if cmd[1] == kind.exe and exe == kind.exe then cmd[1] = program end
   if opts.here then
     vim.cmd.enew()
   elseif opts.split then
@@ -429,6 +433,10 @@ local function agents(brain, start, fleet, vms)
     end
     if fleet then vim.list_extend(items, fleet_places(brain, fleet, vim.deepcopy(vms), kind.name)) end
     if #items > 0 then table.insert(out, { text = kind.label, items = items }) end
+  end
+  -- No agent on this machine, so no "here" under any: the way to get one.
+  if brain ~= nil and not runs_here() then
+    table.insert(out, { text = "install an agent to run here", detail = vim.uv.os_gethostname(), run = function() kinds.install() end })
   end
   return out
 end

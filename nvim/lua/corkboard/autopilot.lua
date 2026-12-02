@@ -51,10 +51,11 @@ local function think(system, input, schema, opts, done)
       done(got.json)
     end, vim.NIL, { system = system, input = input, schema = schema, timeout = timeout })
   end
-  if vim.fn.executable("claude") == 0 then return done(nil, "claude is not on PATH") end
+  local claude = require("corkboard.util").program("claude")
+  if not claude then return done(nil, "claude is not on PATH") end
   local tools = opts.tools or ""
   local args = {
-    "claude", "-p", "--model", opts.model or vim.g.corkboard_planner_model or "sonnet",
+    claude, "-p", "--model", opts.model or vim.g.corkboard_planner_model or "sonnet",
     "--tools", tools, "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence",
     "--output-format", "json", "--system-prompt", system, "--json-schema", vim.json.encode(schema),
   }

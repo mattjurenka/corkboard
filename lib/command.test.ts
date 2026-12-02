@@ -99,3 +99,23 @@ describe("command elsewhere", () => {
     expect(command("claude", ["-p"], { PATH: "/usr/bin" }, host)).toEqual({ file: "/home/m/.local/bin/claude", args: ["-p"] });
   });
 });
+
+describe("launch", () => {
+  const files = { "c:\\npm\\claude": "#!/bin/sh", "c:\\npm\\claude.cmd": "@echo off\r\nclaude.cmd stuff" };
+
+  test("a bare name is found as which does, never as npm's extensionless script", async () => {
+    const { launch } = await import("./command");
+    const got = launch(["claude", "-p"], { Path: "C:\\npm" }, windows(files));
+    expect(got.file).not.toBe("claude");
+    expect(got.file).not.toBe("C:\\npm\\claude");
+    expect(which("claude", { Path: "C:\\npm" }, windows(files))).toBe("C:\\npm\\claude.cmd");
+    expect(which("claude", { Path: "C:\\npm" }, windows({ ...files, "c:\\users\\m\\.local\\bin\\claude.exe": "" }))).toBe("C:\\Users\\m\\.local\\bin\\claude.exe");
+  });
+
+  test("a program that isn't found is left for spawn to fail on; a path to a .cmd is wrapped", async () => {
+    const { launch } = await import("./command");
+    expect(launch(["nope", "x"], { Path: "C:\\npm" }, windows(files))).toEqual({ file: "nope", args: ["x"] });
+    const got = launch(["C:\\npm\\claude.cmd", "-p"], { Path: "C:\\npm" }, windows(files));
+    expect(got.file.toLowerCase()).toContain("cmd");
+  });
+});

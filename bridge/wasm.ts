@@ -19,6 +19,7 @@ import { constants as os, tmpdir } from "node:os";
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { decode, decodeMultiStream, encode } from "@msgpack/msgpack";
+import { launch } from "../lib/command";
 import { type Dict, dict, own } from "../lib/dict";
 
 // To Neovim: Lua to run there, with its arguments. Bytes go as they are
@@ -258,6 +259,13 @@ export class Host {
 
   // A process's environment: this machine's, as Neovim's would have been,
   // with its own on top.
+  // s.cmd as Bun spawns it: its program found as lib/command.ts does, not
+  // by the OS from a bare name (on Windows an extensionless npm script).
+  private argv(s: Spec, env: Record<string, string | undefined>): string[] {
+    const run = launch(s.cmd, env);
+    return [run.file, ...run.args];
+  }
+
   private envFor(s: Spec): Record<string, string> {
     const base = s.clear_env ? {} : { ...this.env };
     return { ...base, NVIM: this.socket, ...s.env };
@@ -265,7 +273,8 @@ export class Host {
 
   // vim.system(...):wait(): the whole process, start to end.
   private async run(s: Spec) {
-    const proc = Bun.spawn(s.cmd, { cwd: s.cwd, env: this.envFor(s), stdin: s.stdin ?? "ignore", stdout: "pipe", stderr: "pipe" });
+    const env = this.envFor(s);
+    const proc = Bun.spawn(this.argv(s, env), { cwd: s.cwd, env, stdin: s.stdin ?? "ignore", stdout: "pipe", stderr: "pipe" });
     const timer = s.timeout ? setTimeout(() => proc.kill("SIGTERM"), s.timeout) : undefined;
     const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).bytes(), new Response(proc.stderr).bytes(), proc.exited]);
     clearTimeout(timer);
@@ -282,7 +291,7 @@ export class Host {
     // Its output, all of which is in before its end is told.
     let output: Promise<unknown> = Promise.resolve();
     if (s.pty) {
-      proc = Bun.spawn(s.cmd, {
+      proc = Bun.spawn(this.argv(s, env), {
         cwd: s.cwd,
         env: { ...env, TERM: "xterm-256color", COLORTERM: "truecolor" },
         terminal: { cols: s.pty.cols, rows: s.pty.rows, data: (_t, data) => event("stdout", data) },
@@ -295,7 +304,7 @@ export class Host {
         resize: (rows, cols) => term.resize(cols, rows),
       });
     } else {
-      proc = Bun.spawn(s.cmd, { cwd: s.cwd, env, stdin: s.pipe_stdin ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe" });
+      proc = Bun.spawn(this.argv(s, env), { cwd: s.cwd, env, stdin: s.pipe_stdin ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe" });
       const stdin = proc.stdin as import("bun").FileSink | undefined;
       const pump = async (stream: ReadableStream<Uint8Array>, name: string) => {
         for await (const chunk of stream) event(name, chunk);

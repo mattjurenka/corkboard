@@ -59,6 +59,12 @@ export function which(name: string, envs: Record<string, string | undefined>, ho
 export function command(name: string, args: string[], envs: Record<string, string | undefined>, host: Host = HOST): Command {
   const file = which(name, envs, host);
   if (!file) throw new Error(`${name}: not found on the PATH or in ~/.local/bin`);
+  return wrap(file, args, envs, host);
+}
+
+// What to spawn for a program already found at file (or any path): a .cmd
+// or .bat on Windows through its shim's target or cmd.exe.
+export function wrap(file: string, args: string[], envs: Record<string, string | undefined>, host: Host = HOST): Command {
   if (host.platform !== "win32" || !/\.(cmd|bat)$/i.test(file)) return { file, args };
   const shim = npmShim(file, host);
   if (shim) return { file: shim[0], args: [...shim.slice(1), ...args] };
@@ -96,4 +102,21 @@ const cmdEscape = (s: string) => s.replace(META, "^$1");
 function cmdArg(a: string): string {
   const quoted = `"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1")}"`;
   return cmdEscape(cmdEscape(quoted));
+}
+
+// argv as spawn takes it, its program found as command() does when it's a
+// bare name, or wrapped when it's a path to a .cmd or .bat. Never a bare
+// name left for the OS to look up: Windows would find only an .exe, or
+// an extensionless script of npm's. Not found: argv as it is, for the
+// spawn to fail with its own error.
+export function launch(argv: string[], envs: Record<string, string | undefined>, host: Host = HOST): Command {
+  const [exe, ...args] = argv;
+  if (!/[\\/]/.test(exe)) {
+    try {
+      return command(exe, args, envs, host);
+    } catch {
+      return { file: exe, args };
+    }
+  }
+  return wrap(exe, args, envs, host);
 }

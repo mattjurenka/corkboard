@@ -131,6 +131,27 @@ describe("the session pick", () => {
     expect(got.floats).toBe(0);
   });
 
+  test("with no agent on this machine, the fleet's places and a way to install one that opens the Agents screen", () => {
+    const got = box.lua(`${PICK}
+      local agent = require("corkboard.agent")
+      agent.runs_here = function() return false end
+      local installed = 0
+      agent.install = function() installed = installed + 1 end
+      require("corkboard.cards.cloud").call = function(op)
+        if op == "fleet_get" then return { environments = { { name = "dev", templates = { t = {} } } }, vms = {}, spawns = {} } end
+      end
+      require("corkboard.fleet").vms = function() return {} end
+      session.open()
+      local middle = sent[1].items[1].items
+      local leaf = middle[#middle]
+      session.run(leaf.id)
+      vim.wait(200, function() return installed > 0 end)
+      return { texts = vim.tbl_map(function(it) return it.text end, middle), installed = installed }`);
+    expect(got.texts.at(-1)).toBe("install an agent to run here");
+    expect(got.texts).not.toContain("here");
+    expect(got.installed).toBe(1);
+  });
+
   test("in a bare Neovim, a vim.ui.select for each column", () => {
     const got = box.lua(`${PICK}
       corkboard.attached = function() return false end

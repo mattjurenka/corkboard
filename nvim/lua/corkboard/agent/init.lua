@@ -56,7 +56,7 @@ end
 -- Whether kind can run here: on PATH, and an ACP kind only under the
 -- bridge, which runs it.
 function M.runs_here(kind)
-  return vim.fn.executable(kind.exe) == 1 and (kind.events ~= "acp" or require("corkboard.cards.cloud").enabled())
+  return require("corkboard.util").program(kind.exe) ~= nil and (kind.events ~= "acp" or require("corkboard.cards.cloud").enabled())
 end
 
 -- The kinds that can run here, the default first.
