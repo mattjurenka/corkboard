@@ -9,6 +9,7 @@
 //   corkboard-bridge e2ee ...                    bridge/e2ee.ts
 //   corkboard-bridge serve ...                   the node, headless (bridge/node/serve.ts)
 //   corkboard-bridge record start|stop|status   a meeting, recorded (bridge/record.ts)
+//   corkboard-bridge --help                      this, as USAGE says it
 //
 // Each reads its arguments from process.argv as if run on its own, so the
 // subcommand comes out of it first.
@@ -17,7 +18,24 @@ import "../lib/harden";
 const command = process.argv[2];
 const own = () => process.argv.splice(2, 1);
 
-if (command === "mcp") {
+const USAGE = `usage: corkboard-bridge [command]
+
+  (none) [--dev] [--resources DIR]   the bridge
+  mcp                                the board's MCP server
+  memory-sync ...                    memory, synced
+  token | server                     the cloud's token, or its address
+  e2ee ...                           the account's keys and devices
+  serve ...                          the node, headless
+  record start|stop|status           a meeting, recorded
+`;
+
+// The bridge asked for help says so and stops, rather than starting; a
+// subcommand's own arguments are its.
+const SUBCOMMANDS = ["mcp", "memory-sync", "token", "server", "e2ee", "record", "serve"];
+if (!SUBCOMMANDS.includes(command) && process.argv.slice(2).some((a) => a === "--help" || a === "-h" || a === "help")) {
+  process.stdout.write(USAGE);
+  process.exit(0);
+} else if (command === "mcp") {
   own();
   await import("../mcp/board");
 } else if (command === "memory-sync") {
