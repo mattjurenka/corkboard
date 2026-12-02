@@ -6,7 +6,7 @@
 // Worker and the bridge, groups it and owns the selection (corkboard.fleet);
 // a click on a row or a machine calls back into it.
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Spinner } from "@/components/Spinner";
 import { cn } from "@/lib/utils";
 import type { ViewProps } from "./index";
@@ -82,11 +82,25 @@ type Panel = { name: string; rows: { label: string; value: string; max: string; 
 type Sample = { frac: number; value: string; at?: string };
 // Fleet on this PC, on Windows (corkboard.fleet_setup): the checklist while
 // it isn't done, then a line of health and the toggles.
-type SetupStep = { id: string; step: string; title: string; state: string; mark: string; detail?: string; button?: string; log?: string[] };
+// progress: a running step's, bar its cells when it can tell how far;
+// asking: the yes the step wants; form: the config step's sizes.
+type SetupStep = {
+  id: string;
+  step: string;
+  title: string;
+  state: string;
+  mark: string;
+  detail?: string;
+  button?: string;
+  log?: string[];
+  progress?: { label: string; bar?: string };
+  asking?: string;
+  form?: SetupForm;
+};
+type SetupForm = { choices: { memory: number; label: string; on: boolean }[]; counts: { n: number; on: boolean }[]; uses: string };
 type SetupView = {
   complete: boolean;
   steps?: SetupStep[];
-  asking?: { step: string; question: string };
   health?: string[];
   healthy?: boolean;
   toggles?: { id: string; label: string }[];
@@ -333,38 +347,90 @@ function Setup({
         {setup.steps?.map((s) => {
           const on = s.id === selected;
           return (
-            <li
-              key={s.id}
-              data-nav={s.id}
-              data-selected={on || undefined}
-              onClick={() => onPick(s.id)}
-              className={cn("cursor-pointer hover:bg-accent", on && "bg-selection hover:bg-selection", on && focused && "shadow-[inset_0.5ch_0_0_var(--primary)]")}
-            >
-              <div className="grid grid-cols-[2ch_24ch_1fr_auto] items-baseline gap-x-ch @max-[60ch]/fleet:grid-cols-[2ch_1fr_auto]">
-                <span className={own(SETUP_CLASS, s.state)}>{s.mark}</span>
-                <span className={cn("truncate", s.state === "blocked" && "text-muted-foreground", on && focused && "font-bold")}>{s.title}</span>
-                <span className={cn("truncate @max-[60ch]/fleet:hidden", s.state === "failed" ? "text-destructive" : "text-muted-foreground")}>
-                  {s.state === "running" ? "running" : s.detail}
-                </span>
-                {s.button ? button(s.button, () => onAct(s.step)) : <span />}
-              </div>
-              {s.log && s.log.length > 0 && <pre className="overflow-hidden pl-[3ch] whitespace-pre-wrap text-muted-foreground">{s.log.join("\n")}</pre>}
-            </li>
+            <Fragment key={s.id}>
+              <li
+                data-nav={s.id}
+                data-selected={on || undefined}
+                onClick={() => onPick(s.id)}
+                className={cn("cursor-pointer hover:bg-accent", on && "bg-selection hover:bg-selection", on && focused && "shadow-[inset_0.5ch_0_0_var(--primary)]")}
+              >
+                <div className="grid grid-cols-[2ch_24ch_1fr_auto] items-baseline gap-x-ch @max-[60ch]/fleet:grid-cols-[2ch_1fr_auto]">
+                  <span className={s.asking ? "text-review" : own(SETUP_CLASS, s.state)}>{s.mark}</span>
+                  <span className={cn("truncate", s.state === "blocked" && "text-muted-foreground", on && focused && "font-bold")}>{s.title}</span>
+                  {s.asking ? (
+                    <span className="flex flex-wrap items-baseline gap-x-ch text-review">
+                      {s.asking}?{button("yes", () => onAnswer(true))}
+                      {button("no", () => onAnswer(false))}
+                    </span>
+                  ) : (
+                    <>
+                      <span className={cn("@max-[60ch]/fleet:hidden", s.state === "failed" ? "break-words text-destructive" : "truncate text-muted-foreground")}>
+                        {s.state !== "running" ? s.detail : s.progress ? (s.progress.bar ? `[${s.progress.bar}] ` : "") + s.progress.label : "running"}
+                      </span>
+                      {s.button ? button(s.button, () => onAct(s.step)) : <span />}
+                    </>
+                  )}
+                </div>
+                {s.log && s.log.length > 0 && <pre className="overflow-hidden pl-[3ch] whitespace-pre-wrap text-muted-foreground">{s.log.join("\n")}</pre>}
+              </li>
+              {s.form && <SetupFormRows form={s.form} selected={selected} button={button} onAct={onAct} />}
+            </Fragment>
           );
         })}
       </ul>
-      {setup.asking && (
-        <p className="mt-half flex flex-wrap gap-x-2ch">
-          <span className="text-review">{setup.asking.question}?</span>
-          <button type="button" onClick={() => onAnswer(true)} className="cursor-pointer px-half hover:bg-accent">
-            <span className="text-primary">y</span> yes
-          </button>
-          <button type="button" onClick={() => onAnswer(false)} className="cursor-pointer px-half hover:bg-accent">
-            <span className="text-primary">n</span> no
-          </button>
-        </p>
-      )}
     </section>
+  );
+}
+
+// The config step's sizes, under it: memory per agent and how many, a click
+// choosing, what they'd use, and the button that writes them.
+function SetupFormRows({
+  form,
+  selected,
+  button,
+  onAct,
+}: {
+  form: SetupForm;
+  selected?: string;
+  button: (label: string, act: () => void) => ReactNode;
+  onAct: (step: string) => void;
+}) {
+  const chip = (key: string | number, label: string, on: boolean, act: () => void) => (
+    <button
+      key={key}
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        act();
+      }}
+      className={cn("cursor-pointer whitespace-pre hover:bg-accent", on ? "text-primary" : "text-muted-foreground")}
+    >
+      {on ? `[${label}]` : ` ${label} `}
+    </button>
+  );
+  const row = (id: string, label: string, children: ReactNode) => (
+    <div data-nav={id} data-selected={id === selected || undefined} className={cn("flex flex-wrap items-baseline", id === selected && "bg-selection")}>
+      <span className="w-[18ch] shrink-0 text-muted-foreground">{label}</span>
+      {children}
+    </div>
+  );
+  return (
+    <li className="pl-[3ch]">
+      {row(
+        "setup:form:mem",
+        "memory per agent",
+        form.choices.map((c) => chip(c.memory, c.label, c.on, () => onAct(`form:mem:${c.memory}`))),
+      )}
+      {row(
+        "setup:form:slots",
+        "agents",
+        form.counts.map((c) => chip(c.n, String(c.n), c.on, () => onAct(`form:slots:${c.n}`))),
+      )}
+      <p className="text-muted-foreground">{form.uses}</p>
+      <div data-nav="setup:form:write" data-selected={selected === "setup:form:write" || undefined} className={cn(selected === "setup:form:write" && "bg-selection")}>
+        {button("write config", () => onAct("form:write"))}
+      </div>
+    </li>
   );
 }
 

@@ -27,11 +27,14 @@ local problem
 local following = false
 local asking -- { id, task }: x's "stop it?", or { forget, task }: an environment's "forget it?", until it's answered
 -- Fleet on this PC, on Windows (corkboard.fleet_setup): the bridge's
--- checklist, each running step's output as it comes, and the yes a step
--- wants before it runs.
+-- checklist, each running step's output and progress as they come, the yes
+-- a step wants before it runs, and the config form's choices.
 local setup
 local setup_logs = {}
+local setup_progress = {}
 local setup_asking -- { step, question, input }
+local setup_chosen = {} -- { memory, slots }
+local setup_retry = false -- a check again is waited for
 
 local function cloud() return require("corkboard.cards.cloud") end
 
@@ -578,7 +581,7 @@ local function state()
       end
     end
   end
-  local setup_view = require("corkboard.fleet_setup").view(setup, setup_logs, setup_asking)
+  local setup_view = require("corkboard.fleet_setup").view(setup, setup_logs, setup_asking, setup_progress, setup_chosen)
   return {
     by = by, monitor = monitor, queue = queue, asking = asking, groups = groups, selected = selected, detail = at and describe(machines()[at]) or nil,
     setup = setup_view,
@@ -720,6 +723,18 @@ function M.load_setup()
     if err then return vim.notify("corkboard: fleet setup: " .. tostring(err), vim.log.levels.WARN) end
     setup = res
     redraw()
+    -- A step waiting on something (fleetd's first check-in) is checked
+    -- again when it says, while the tab is shown.
+    local wait
+    for _, s in ipairs(setup and setup.steps or {}) do
+      if type(s.retry) == "number" then wait = s.retry end
+    end
+    if not wait or setup_retry then return end
+    setup_retry = true
+    vim.defer_fn(function()
+      setup_retry = false
+      if buf and vim.api.nvim_buf_is_valid(buf) and #vim.fn.win_findbuf(buf) > 0 then M.load_setup() end
+    end, wait * 1000)
   end)
 end
 
@@ -733,7 +748,7 @@ end
 local function run_step(id, input)
   local s = setup_step(id)
   if s then s.state, s.detail = "running", nil end
-  setup_logs[id] = {}
+  setup_logs[id], setup_progress[id] = {}, nil
   redraw()
   cloud().call_async("fleet_setup_run", function(err)
     if err then
@@ -751,24 +766,31 @@ local function setup_set(o)
   end, o)
 end
 
--- The config step's sizes: memory per agent, then how many.
-local function pick_size(id, pick)
-  local choices = pick.choices or {}
-  if #choices == 0 then return vim.notify("corkboard: wsl has too little memory for an agent", vim.log.levels.WARN) end
-  vim.ui.select(choices, {
-    prompt = "Memory per agent",
-    format_item = function(c) return gib(c.memory) .. " · up to " .. c.most end,
-  }, function(c)
-    if not c then return end
-    local counts = {}
-    for n = c.most, 1, -1 do table.insert(counts, n) end
-    vim.ui.select(counts, {
-      prompt = "Agents",
-      format_item = function(n) return n .. " × " .. gib(c.memory) end,
-    }, function(n)
-      if n then run_step(id, { action = "fix", memory = c.memory, slots = n }) end
-    end)
-  end)
+-- The config form: form:mem and form:slots choose the next (<CR>), or with
+-- a value that one (a click); form:write runs the step with them.
+local function setup_form(what, value)
+  local s = setup_step("config")
+  local a = s and nil_if_null(s.action)
+  local pick = a and nil_if_null(a.pick)
+  local form = pick and require("corkboard.fleet_setup").form(pick, setup_chosen)
+  if not form then return end
+  if what == "write" then
+    setup_chosen = {}
+    return run_step("config", { action = a.id, memory = form.memory, slots = form.slots })
+  end
+  local list = what == "mem" and form.choices or form.counts
+  local key = what == "mem" and "memory" or "n"
+  local i = 1
+  for j, c in ipairs(list) do
+    if value and c[key] == value then i = j break end
+    if not value and c.on then i = j % #list + 1 end
+  end
+  if what == "mem" then
+    setup_chosen = { memory = list[i].memory, slots = form.slots }
+  else
+    setup_chosen = { memory = form.memory, slots = list[i].n }
+  end
+  redraw()
 end
 
 -- <CR> or a click on a step's button, or a toggle.
@@ -776,10 +798,21 @@ function M.setup_act(id)
   if not setup then return end
   if id == "pause" then return setup_set({ paused = not setup.paused }) end
   if id == "always" then return setup_set({ alwaysOn = not setup.alwaysOn }) end
+  local what, value = id:match("^form:(%a+):?(%d*)$")
+  if what then return setup_form(what, tonumber(value)) end
   local s = setup_step(id)
+  if s and s.state == "running" then
+    if id ~= "distro" then return end
+    return cloud().call_async("fleet_setup_cancel", function(err)
+      if err then require("corkboard").toast("setup-cancel", "error", tostring(err)) end
+    end)
+  end
   local a = s and nil_if_null(s.action)
   if not a then return end
-  if nil_if_null(a.pick) then return pick_size(id, a.pick) end
+  if nil_if_null(a.pick) then
+    if #(a.pick.choices or {}) == 0 then return vim.notify("corkboard: wsl has too little memory for an agent", vim.log.levels.WARN) end
+    return
+  end
   if nil_if_null(a.confirm) then
     setup_asking = { step = id, question = a.confirm, input = { action = a.id, confirmed = true } }
     return redraw()
@@ -820,11 +853,13 @@ function M.cloud_event(event)
   if event.type == "fleet_setup" then
     local log = setup_logs[event.step] or {}
     setup_logs[event.step] = log
-    if event.line then
+    if event.progress then
+      setup_progress[event.step] = event.progress
+    elseif event.line then
       table.insert(log, event.line)
       if #log > 50 then table.remove(log, 1) end
     elseif event.state ~= "running" then
-      setup_logs[event.step] = nil
+      setup_logs[event.step], setup_progress[event.step] = nil, nil
       return M.load_setup()
     end
     if buf and vim.api.nvim_buf_is_valid(buf) then redraw() end
