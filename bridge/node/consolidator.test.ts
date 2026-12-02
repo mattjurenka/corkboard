@@ -13,10 +13,11 @@ import { Episodes } from "./episodes";
 import { listObjects } from "./objects";
 import { Replicas } from "./replicas";
 
-// The model: what it's asked, and the answer it gives to each kind of prompt.
+// The model: what it's asked, and the answer it gives to each kind of prompt
+// (a list: each in turn).
 type Kind = "flush" | "rollup" | "page";
 const asked: { kind: Kind; input: string; model: string }[] = [];
-const answers: Record<Kind, string | number> = { flush: "", rollup: "", page: "NOTHING" };
+const answers: Record<Kind, string | number | string[]> = { flush: "", rollup: "", page: "NOTHING" };
 let model: ReturnType<typeof Bun.serve>;
 beforeAll(() => {
   model = Bun.serve({
@@ -26,7 +27,7 @@ beforeAll(() => {
       const system = body.messages[0].content;
       const kind: Kind = system.includes("memory flush") ? "flush" : system.includes("You compile the page") ? "page" : "rollup";
       asked.push({ kind, input: body.messages[1].content, model: body.model });
-      const a = answers[kind];
+      const a = Array.isArray(answers[kind]) ? (answers[kind] as string[]).shift()! : answers[kind];
       if (typeof a === "number") return new Response("overloaded", { status: a });
       return Response.json({ choices: [{ message: { content: a } }] });
     },
@@ -98,7 +99,7 @@ describe("a rollup the model got wrong", () => {
   // A memory long enough to be guarded, a day's log, and its turn. (The
   // log is written as a flush would: an episode is stamped with the real
   // time, and a week on by this clock it would be let go of as old.)
-  const day = async (rollup: string | number) => {
+  const day = async (rollup: string | number | string[]) => {
     await data.addEntries("assistant", [{ at: new Date(clock).toISOString(), who: "assistant", text: `Day ${clock}.`, key: `day:${clock}` }]);
     answers.rollup = rollup;
     await later(86_400_000);
@@ -131,6 +132,21 @@ describe("a rollup the model got wrong", () => {
     expect(failures()).toBe("0");
     expect(data.rolled("assistant")! > rolled!).toBe(true);
     // Back to the memory the next case starts from.
+    await data.putNote("assistant", "memory", { kind: "memory", title: "Long-term memory", body: long }, undefined, true);
+  });
+
+  it("asks again, once, for a memory over the ceiling, and takes the shorter one", async () => {
+    const rolled = data.rolled("assistant");
+    const over = `${MEMORY_FENCE}\n${"x".repeat(MEMORY_MAX + 10)}\n${SOUL_FENCE}\nNOTHING`;
+    const n = asked.length;
+    await day([over, `${MEMORY_FENCE}\n${long}- Shorter.\n${SOUL_FENCE}\nNOTHING`]);
+    const rollups = asked.slice(n).filter((a) => a.kind === "rollup");
+    expect(rollups.length).toBe(2);
+    expect(rollups[1].input).toStartWith(rollups[0].input);
+    expect(rollups[1].input).toContain(`came back at ${(MEMORY_MAX + 10).toLocaleString("en")} characters`);
+    expect(memory()).toBe(long + "- Shorter.\n");
+    expect(failures()).toBe("0");
+    expect(data.rolled("assistant")! > rolled!).toBe(true);
     await data.putNote("assistant", "memory", { kind: "memory", title: "Long-term memory", body: long }, undefined, true);
   });
 });

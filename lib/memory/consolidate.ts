@@ -203,6 +203,13 @@ export const rollupInput = (memory: string, log: string, pages: string[] = []) =
   (pages.length ? `The projects with a page: ${pages.join(", ")}.\n\n` : "") +
   `And the log to reflect on:\n\n${wrap(log, "log")}\n\nRewrite the memory following your instructions exactly, and use the output format exactly.`;
 
+// A rollup's input again, for an answer whose memory came back over the
+// ceiling (parseRollup's over): that answer, its length, and the ask to cut
+// it down.
+export const shorterInput = (input: string, answer: string, length: number) =>
+  `${input}\n\nYou already answered, below, but its memory came back at ${length.toLocaleString("en")} characters, over the hard ceiling of ${MEMORY_MAX.toLocaleString("en")}. ` +
+  `Answer again with the memory under ${MEMORY_TARGET.toLocaleString("en")} characters: compress and merge, and drop what matters least. Use the output format exactly.\n\n<your_answer>\n${answer.replace(/<\/your_answer>/gi, "</your-answer>")}\n</your_answer>`;
+
 // A Claude Code transcript (JSONL) as the lines worth reading: what the user
 // and the session said, and the tools it used (named, not their output, which
 // is the bulk of a transcript and often someone else's text). Only records
@@ -302,8 +309,9 @@ export function parsePage(text: string, was: string, known: Set<string>): { page
 
 // A rollup's answer: the new memory, and any suggestions for the soul. A
 // fence the model wrapped in a code block is tolerated; a memory too long,
-// or one that throws most of the old away, is refused.
-export function parseRollup(text: string, was: string): { memory: string; suggestions: string[] } | { error: string } {
+// or one that throws most of the old away, is refused; over: the length of
+// one too long, which shorterInput asks again about.
+export function parseRollup(text: string, was: string): { memory: string; suggestions: string[] } | { error: string; over?: number } {
   const i = text.indexOf(MEMORY_FENCE);
   if (i < 0) return { error: `the answer has no ${MEMORY_FENCE}` };
   let rest = text.slice(i + MEMORY_FENCE.length);
@@ -312,7 +320,7 @@ export function parseRollup(text: string, was: string): { memory: string; sugges
   if (j >= 0) (soul = rest.slice(j + SOUL_FENCE.length)), (rest = rest.slice(0, j));
   const memory = unfence(rest);
   if (!memory) return { error: "the memory came back empty" };
-  if (memory.length > MEMORY_MAX) return { error: `the memory came back at ${memory.length} characters, over ${MEMORY_MAX}` };
+  if (memory.length > MEMORY_MAX) return { error: `the memory came back at ${memory.length} characters, over ${MEMORY_MAX}`, over: memory.length };
   if (was.trim().length > 2000 && memory.length < was.trim().length * MIN_RETAIN)
     return { error: `the memory came back at ${memory.length} characters, from ${was.trim().length}: too much thrown away` };
   return { memory: memory + "\n", suggestions: bullets(unfence(soul)) };

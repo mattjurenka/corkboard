@@ -13,7 +13,7 @@
 // to a day.
 
 import { type Model, parseModel, sessionEnv, think } from "../../lib/think";
-import { ATTEMPTS, DAY_CHARS, PAGES_MAX, QUIET, ROLLUP_DAYS, flushInput, flushPrompt, pageInput, pagePrompt, parseFlush, parsePage, parseRollup, render, rollupInput, rollupPrompt } from "../../lib/memory/consolidate";
+import { ATTEMPTS, DAY_CHARS, PAGES_MAX, QUIET, ROLLUP_DAYS, flushInput, flushPrompt, pageInput, pagePrompt, parseFlush, parsePage, parseRollup, render, rollupInput, rollupPrompt, shorterInput } from "../../lib/memory/consolidate";
 import type { Data } from "./data";
 import type { Episode, Episodes } from "./episodes";
 import type { Handoff } from "./handoff";
@@ -137,7 +137,13 @@ export class Consolidator {
         } catch (e) {
           console.error(`consolidate: ${brain}: page ${p.project}: ${e instanceof Error ? e.message : e}`);
         }
-      await this.rolledUp(brain, c.rollup.through, c.rollup.version, await this.think(c.rollup.prompt, c.rollup.input(), brain));
+      // A memory over the ceiling is asked for again, once, shorter: the
+      // same answer an hour on would most likely be too long again.
+      const input = c.rollup.input();
+      let answer = await this.think(c.rollup.prompt, input, brain);
+      const first = parseRollup(answer, this.data.note(brain, "memory")?.body ?? "");
+      if ("over" in first && first.over) answer = await this.think(c.rollup.prompt, shorterInput(input, answer, first.over), brain);
+      await this.rolledUp(brain, c.rollup.through, c.rollup.version, answer);
       return;
     }
   }

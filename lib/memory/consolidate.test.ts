@@ -32,6 +32,8 @@ describe("a rollup's answer", () => {
 
   it("refuses a memory over MEMORY_MAX, and takes one at it", () => {
     expect(error(parseRollup(rollup("x".repeat(MEMORY_MAX + 1)), ""))).toBe(`the memory came back at ${MEMORY_MAX + 1} characters, over ${MEMORY_MAX}`);
+    expect(parseRollup(rollup("x".repeat(MEMORY_MAX + 1)), "")).toMatchObject({ over: MEMORY_MAX + 1 });
+    expect(parseRollup(rollup("- A."), "y".repeat(2001))).not.toHaveProperty("over");
     expect(error(parseRollup(rollup("x".repeat(MEMORY_MAX)), ""))).toBeNull();
   });
 
