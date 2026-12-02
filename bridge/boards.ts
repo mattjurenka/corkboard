@@ -120,12 +120,14 @@ export class Session extends CloudSession {
   override async call(op: string, args: any[]): Promise<unknown> {
     if (op.startsWith("nodes_")) return node ? node.nodes(op, args) : null;
     // The Fleet tab's setup checklist: the checks; a step's action, its
-    // output coming as events; the pause and always-on toggles.
-    if (op === "fleet_setup_status" || op === "fleet_setup_run" || op === "fleet_setup_set") {
+    // output coming as events; the pause and always-on toggles; the
+    // download let go of.
+    if (op === "fleet_setup_status" || op === "fleet_setup_run" || op === "fleet_setup_set" || op === "fleet_setup_cancel") {
       const s = fleetSetup();
       this.unsetup ??= s.on((e) => this.listener(USER, e));
       if (op === "fleet_setup_status") return s.status();
       if (op === "fleet_setup_set") return s.set(args[0] ?? {});
+      if (op === "fleet_setup_cancel") return s.cancel();
       s.run(String(args[0]), args[1] ?? {}).catch((e) => console.error(`fleet setup: ${(e as Error).message}`));
       return null;
     }

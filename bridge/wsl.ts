@@ -39,7 +39,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { homedir, hostname, release, totalmem, uptime } from "node:os";
 import { dirname, join } from "node:path";
 import { type Dict, dict, hasKey, own } from "../lib/dict";
-import { DEVICE_FILE, FLAKE_DIR, HOME, NIXOS_WSL_TAG, OWNER, hostFlake, memoryBudget, sizing } from "./fleet-host";
+import { DEVICE_FILE, DISTRO_RESERVE, FLAKE_DIR, HOME, NIXOS_WSL_TAG, OWNER, SLOT_OVERHEAD, hostFlake, memoryBudget, sizing } from "./fleet-host";
 
 export const DISTRO = "fleet";
 
@@ -230,9 +230,17 @@ export const TITLES: { readonly [K in StepId]: string } = {
 export type StepState = "ok" | "todo" | "running" | "failed" | "blocked";
 // id: what fleet_setup_run is asked to do: "fix" (the step's own action) or
 // "start" (boot the distro and check). confirm: what the user says yes to
-// first. pick: the config step's choices of slot size and count.
-export type Action = { id: "fix" | "start"; label: string; confirm?: string; pick?: ReturnType<typeof sizing> };
-export type StepView = { id: StepId; title: string; state: StepState; detail?: string; action?: Action; log?: string[] };
+// first. pick: the config step's choices of slot size and count, with what
+// they're out of: the MiB WSL may use (limit) and the PC has (total), and
+// what the distro and each slot take beside the slots' own (reserve,
+// overhead).
+export type Sizing = ReturnType<typeof sizing> & { limit: number; total: number; reserve: number; overhead: number };
+export type Action = { id: "fix" | "start"; label: string; confirm?: string; pick?: Sizing };
+// progress: a running step's, where it can tell (the download, the apply).
+// retry: seconds until it's worth checking again, for a step that's waiting
+// on something that comes by itself (fleetd's check-in).
+export type Progress = { label: string; frac?: number };
+export type StepView = { id: StepId; title: string; state: StepState; detail?: string; action?: Action; log?: string[]; progress?: Progress; retry?: number };
 export type Health = { running: boolean; fleetd: boolean; seen: string | null; reachable: boolean };
 export type Status = {
   platform: string;
@@ -244,7 +252,7 @@ export type Status = {
   alwaysOn?: boolean;
 };
 export type RunInput = { action?: "fix" | "start"; confirmed?: boolean; slots?: number; memory?: number };
-export type SetupEvent = { type: "fleet_setup"; step: StepId; line?: string; state?: StepState; detail?: string };
+export type SetupEvent = { type: "fleet_setup"; step: StepId; line?: string; state?: StepState; detail?: string; progress?: Progress };
 
 // What setup has done, in state/fleet-setup.json.
 type Saved = {
@@ -257,6 +265,8 @@ type Saved = {
   config?: { slots: number; memory: number; version: string; environment: string; nodeUrl: string; hash: string };
   // The flake hash the apply step switched to.
   applied?: string;
+  // When the device step enrolled this PC: a check-in before it was another install's.
+  enrolled?: string;
   // A step's last failure, and the end of what it said.
   failed?: { step: StepId; detail: string; log?: string[] };
   paused?: boolean;
@@ -304,8 +314,9 @@ export type Deps = {
 };
 
 type Ctx = { running: boolean; exists: boolean; saved: Saved };
-type Check = { ok: true; detail?: string } | { ok: false; state?: StepState; detail?: string; action?: Action };
-type Log = (line: string) => void;
+type Check = { ok: true; detail?: string } | { ok: false; state?: StepState; detail?: string; action?: Action; retry?: number };
+type Log = ((line: string) => void) & { progress?: (p: Progress) => void; signal?: AbortSignal };
+type Busy = { step: StepId; log: string[]; progress?: Progress; abort: AbortController };
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 const gib = (mib: number) => `${Math.round((mib / 1024) * 10) / 10} GiB`;
@@ -313,7 +324,7 @@ const mib = (bytes: number) => Math.round(bytes / (1024 * 1024));
 
 export class Setup {
   private listeners = new Set<(e: SetupEvent) => void>();
-  private busy?: { step: StepId; log: string[] };
+  private busy?: Busy;
   private held?: Held;
   private holding = false;
   private backoff = 5_000;
@@ -449,12 +460,17 @@ export class Setup {
       }),
     config: async (ctx) => {
       const c = ctx.saved.config;
-      const fix = async (detail: string): Promise<Check> => ({ ok: false, detail, action: { id: "fix", label: "write config", pick: sizing(await this.limit(ctx)) } });
+      const fix = async (detail: string): Promise<Check> => {
+        const limit = await this.limit(ctx);
+        const pick = { ...sizing(limit), limit, total: mib(this.d.totalMemory()), reserve: DISTRO_RESERVE, overhead: SLOT_OVERHEAD };
+        return { ok: false, detail, action: { id: "fix", label: "write config", pick } };
+      };
       if (!c) return fix("not written");
       if (c.version !== this.d.version()) return fix(`written for ${c.version}`);
       return this.within(ctx, "config", async () => {
         const r = await this.inside(`cat ${FLAKE_DIR}/flake.nix`);
-        if (r.code !== 0 || sha256(r.out) !== c.hash) return fix("changed");
+        if (r.code !== 0) return fix(`can't read ${FLAKE_DIR}/flake.nix: ${last(r)}`);
+        if (sha256(r.out) !== c.hash) return fix(`${FLAKE_DIR}/flake.nix isn't the one written`);
         return { ok: true, detail: `${c.slots} × ${gib(c.memory)}` };
       });
     },
@@ -465,7 +481,8 @@ export class Setup {
         const r = await this.inside("hostname; id -nG");
         const [name, groups = ""] = r.out.trim().split("\n");
         if (r.code === 0 && name === c.environment && groups.split(/\s+/).includes("kvm")) return { ok: true };
-        return { ok: false, detail: "not applied", action: { id: "fix", label: "apply config" } };
+        const why = r.code !== 0 ? last(r) : name !== c.environment ? `the hostname is ${name || "unset"}, not ${c.environment}` : `${OWNER} isn't in the kvm group`;
+        return { ok: false, detail: why, action: { id: "fix", label: "apply config" } };
       });
     },
     device: (ctx) =>
@@ -485,8 +502,14 @@ export class Setup {
       this.within(ctx, "fleetd", async () => {
         if (!(await this.fleetdActive())) return { ok: false, detail: "fleetd isn't running", action: { id: "fix", label: "start fleetd" } };
         const seen = await this.d.seen(this.d.environment).catch(() => null);
-        if (seen && this.d.now() - Date.parse(seen) <= SEEN_WITHIN) return { ok: true };
-        return { ok: false, detail: seen ? `last checked in ${seen}` : "hasn't checked in", action: { id: "fix", label: "start fleetd" } };
+        const at = seen ? Date.parse(seen) : NaN;
+        if (this.d.now() - at <= SEEN_WITHIN) return { ok: true };
+        // Running and not heard from: starting it again can't help, it
+        // tries the cloud again itself. A check-in from before this PC's
+        // device was enrolled is an earlier install's, of the same name.
+        const enrolled = Date.parse(ctx.saved.enrolled ?? "");
+        const before = !Number.isNaN(at) && at < enrolled ? `; ${this.d.environment} was last heard from ${ago(this.d.now() - at)}, an earlier install` : !Number.isNaN(at) ? `; last checked in ${ago(this.d.now() - at)}` : "";
+        return { ok: false, detail: `fleetd is running, not checked in yet${before}`, retry: 30 };
       }),
     join: async (ctx) => {
       const c = ctx.saved.config;
@@ -583,7 +606,12 @@ export class Setup {
     apply: async (ctx, _, log) => {
       const c = ctx.saved.config;
       if (!c) throw new Error("there's no config to apply");
-      const r = await this.inside(`nixos-rebuild switch --flake ${FLAKE_DIR}#${c.environment} --option experimental-features 'nix-command flakes' 2>&1`, { user: "root", log, timeout: 3_600_000 });
+      const phases = rebuildPhases((p) => log.progress?.(p));
+      const r = await this.inside(`nixos-rebuild switch --flake ${FLAKE_DIR}#${c.environment} --option experimental-features 'nix-command flakes' 2>&1`, {
+        user: "root",
+        log: (l) => (phases(l), log(l)),
+        timeout: 3_600_000,
+      });
       const failed = await this.failedUnits();
       if (failed.length > 0) {
         const f = failed[0];
@@ -600,7 +628,7 @@ export class Setup {
       await this.wsl(["--terminate", DISTRO], log);
       await this.boot(log);
     },
-    device: async (_, __, log) => {
+    device: async (ctx, __, log) => {
       log("making fleetd's device");
       const made = await this.inside(`corkboard-fleet device ${DEVICE_FILE}`);
       const m = made.out.match(/relay-device (\S+) (\S+)/);
@@ -609,6 +637,7 @@ export class Setup {
       const cert = await this.d.sign(m[1], m[2], `fleet on ${this.d.environment}`);
       const kept = await this.inside(`corkboard-fleet device cert ${DEVICE_FILE}`, { input: JSON.stringify(cert) });
       if (kept.code !== 0) throw new Error(`corkboard-fleet device cert: ${last(kept)}`);
+      ctx.saved.enrolled = new Date(this.d.now()).toISOString();
     },
     network: async (_, input, log) => {
       if (!input.confirmed) throw new Error("the restart wasn't confirmed");
@@ -653,24 +682,30 @@ export class Setup {
       for await (const chunk of Bun.file(file).stream() as unknown as AsyncIterable<Uint8Array>) had.update(chunk);
       if (had.digest("hex") === a.sha256) return log("downloaded already");
     }
-    const res = await this.d.fetch(url, { redirect: "follow" });
+    log(`downloading ${url}`);
+    const res = await this.d.fetch(url, { redirect: "follow", signal: log.signal });
     if (!res.ok || !res.body) throw new Error(`downloading ${url}: HTTP ${res.status}`);
     const hash = createHash("sha256");
     const part = file + ".part";
     const out = Bun.file(part).writer();
+    const began = this.d.now();
     let got = 0;
-    let shown = -1;
+    let shown = 0;
     try {
       for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
         hash.update(chunk);
         out.write(chunk);
         got += chunk.length;
-        const pct = Math.floor((got / a.size) * 20) * 5;
-        if (pct !== shown) {
-          shown = pct;
-          log(`downloading ${pct}% (${mib(got)} of ${mib(a.size)} MiB)`);
+        // Twice a second at most: each is an event to the page.
+        const now = this.d.now();
+        if (now - shown >= 500 || got >= a.size) {
+          shown = now;
+          log.progress?.(downloadProgress(got, a.size, now - began));
         }
       }
+    } catch (e) {
+      rmSync(part, { force: true });
+      throw log.signal?.aborted ? new Error("the download was cancelled") : e;
     } finally {
       await out.end();
     }
@@ -697,7 +732,7 @@ export class Setup {
         continue;
       }
       if (this.busy?.step === id) {
-        steps.push({ id, title, state: "running", log: this.busy.log.slice(-12) });
+        steps.push({ id, title, state: "running", log: this.busy.log.slice(-12), ...(this.busy.progress && { progress: this.busy.progress }) });
         stop = true;
         continue;
       }
@@ -714,7 +749,7 @@ export class Setup {
       }
       // A step that just failed says why, with its action to try again.
       const failed = saved.failed?.step === id ? saved.failed : undefined;
-      steps.push({ id, title, state: failed ? "failed" : (c.state ?? "todo"), detail: failed?.detail ?? c.detail, ...(c.action && { action: c.action }), ...(failed?.log?.length && { log: failed.log }) });
+      steps.push({ id, title, state: failed ? "failed" : (c.state ?? "todo"), detail: failed?.detail ?? c.detail, ...(c.action && { action: c.action }), ...(failed?.log?.length && { log: failed.log }), ...(!failed && c.retry && { retry: c.retry }) });
       stop = true;
     }
     // What passed, onto the file as it is now (a step may have finished
@@ -737,11 +772,18 @@ export class Setup {
     if (this.d.platform !== "win32") throw new Error("fleet setup is for windows");
     if (!hasKey(TITLES, id)) throw new Error(`no setup step ${id}`);
     if (this.busy) throw new Error(`setup is busy with ${TITLES[this.busy.step]}`);
-    const busy = (this.busy = { step: id, log: [] as string[] });
+    const busy = (this.busy = { step: id, log: [], abort: new AbortController() });
     return this.work(id, input, busy);
   }
 
-  private async work(id: StepId, input: RunInput, busy: { log: string[] }): Promise<Status> {
+  // The running step's work let go of, where it can be: the download.
+  cancel(): boolean {
+    if (!this.busy || this.busy.step !== "distro") return false;
+    this.busy.abort.abort();
+    return true;
+  }
+
+  private async work(id: StepId, input: RunInput, busy: Busy): Promise<Status> {
     const log: Log = (line) => {
       const l = clean(line).trimEnd();
       if (!l) return;
@@ -749,6 +791,11 @@ export class Setup {
       if (busy.log.length > 200) busy.log.shift();
       this.emit({ type: "fleet_setup", step: id, line: l });
     };
+    log.progress = (p) => {
+      busy.progress = p;
+      this.emit({ type: "fleet_setup", step: id, progress: p });
+    };
+    log.signal = busy.abort.signal;
     this.emit({ type: "fleet_setup", step: id, state: "running" });
     const saved = this.load();
     let state: StepState = "ok";
@@ -853,6 +900,59 @@ export class Setup {
 
 // PowerShell's word on virtualization: "HypervisorPresent VirtualizationFirmwareEnabled".
 const VIRT = "$c=Get-CimInstance Win32_ComputerSystem; $p=Get-CimInstance Win32_Processor | Select-Object -First 1; Write-Output \"$($c.HypervisorPresent) $($p.VirtualizationFirmwareEnabled)\"";
+
+// "42s", "7m", "3h", "2d": how long ago, for a person.
+export function ago(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+// m:ss, or h:mm:ss.
+const clock = (secs: number) => {
+  const s = Math.max(0, Math.round(secs));
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(s >= 3600 ? 2 : 1, "0");
+  return `${s >= 3600 ? `${Math.floor(s / 3600)}:` : ""}${mm}:${String(s % 60).padStart(2, "0")}`;
+};
+
+// The download so far: how much, how fast, how long left.
+export function downloadProgress(got: number, size: number, ms: number): Progress {
+  const rate = ms > 0 ? got / (ms / 1000) : 0;
+  const parts = [`${mib(got)} of ${mib(size)} MiB`];
+  if (rate > 0 && got < size) parts.push(`${(rate / 1e6).toFixed(1)} MB/s`, `${clock((size - got) / rate)} left`);
+  return { label: parts.join(" · "), frac: Math.min(1, got / size) };
+}
+
+// nixos-rebuild's output, a line at a time, as phases: how many paths
+// downloaded and derivations built of those nix said it would, then the
+// activation. Each line that moves it on calls progress.
+export function rebuildPhases(progress: (p: Progress) => void): (line: string) => void {
+  let fetch = 0;
+  let build = 0;
+  let fetched = 0;
+  let built = 0;
+  const show = () => {
+    const parts = [];
+    if (fetch) parts.push(`downloading ${fetched} of ${fetch}`);
+    if (build) parts.push(`building ${built} of ${build}`);
+    if (parts.length) progress({ label: parts.join(" · "), frac: (fetched + built) / (fetch + build) });
+  };
+  return (line) => {
+    const will = line.match(/^these (\d+) (derivations will be built|paths will be fetched)/);
+    if (will) {
+      if (will[2].startsWith("derivations")) build = Number(will[1]);
+      else fetch = Number(will[1]);
+      return show();
+    }
+    if (/^this derivation will be built/.test(line)) return (build = 1), show();
+    if (/^this path will be fetched/.test(line)) return (fetch = 1), show();
+    if (/^copying path '/.test(line) && fetched < fetch) return fetched++, show();
+    if (/^building '/.test(line) && built < build) return built++, show();
+    if (/^(activating the configuration|setting up \/etc|reloading user units|restarting sysinit-reactivation)/.test(line)) return progress({ label: "activating" });
+  };
+}
 
 // A shell word.
 const shq = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
