@@ -1049,9 +1049,12 @@ describe("episodes handed to the leader", () => {
     expect(kept.size).toBe(0);
     clock += QUIET + 1;
     await desktop.c.tick();
-    expect(desktop.asked.length).toBe(1);
-    expect(desktop.asked[0]).toContain("And monospace.");
-    expect(desktop.asked[0]).not.toContain("Tabs, not spaces.");
+    // Its reads of a transcript; the project's page and the memory are
+    // compiled from the log after.
+    const read = desktop.asked.filter((q) => q.includes("The transcript:"));
+    expect(read.length).toBe(1);
+    expect(read[0]).toContain("And monospace.");
+    expect(read[0]).not.toContain("Tabs, not spaces.");
     expect(desktop.data.entries("assistant").map((e) => e.text)).toEqual(["laptop read it.", "desktop read it."]);
     expect(desktop.data.entries("assistant").map((e) => e.project)).toEqual([undefined, "corkboard"]);
 

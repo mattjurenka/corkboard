@@ -21,6 +21,7 @@ import {
   Setup,
   WslDecoder,
   decodeWsl,
+  downloadProgress,
   environmentName,
   iniGet,
   iniSet,
@@ -28,6 +29,7 @@ import {
   parseNames,
   parseSize,
   parseWslVersion,
+  rebuildPhases,
   run,
 } from "./wsl";
 
@@ -314,6 +316,63 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+describe("a step's progress", () => {
+  test("is the download's MiB, its speed and the time left", () => {
+    const MiB = 1024 * 1024;
+    expect(downloadProgress(212 * MiB, 551 * MiB, 26_500)).toEqual({ label: "212 of 551 MiB · 8.4 MB/s · 0:42 left", frac: 212 / 551 });
+    expect(downloadProgress(10 * MiB, 4000 * MiB, 10_000).label).toBe("10 of 4000 MiB · 1.0 MB/s · 1:06:30 left");
+    // Done, or before any time has passed: how much, no more.
+    expect(downloadProgress(551 * MiB, 551 * MiB, 60_000)).toEqual({ label: "551 of 551 MiB", frac: 1 });
+    expect(downloadProgress(0, 551 * MiB, 0)).toEqual({ label: "0 of 551 MiB", frac: 0 });
+  });
+
+  test("is nixos-rebuild's paths downloaded and derivations built of those it said, then the activation", () => {
+    const got: { label: string; frac?: number }[] = [];
+    const line = rebuildPhases((p) => got.push(p));
+    for (const l of [
+      "building the system configuration...",
+      "these 2 derivations will be built:",
+      "  /nix/store/a.drv",
+      "these 3 paths will be fetched (40.1 MiB download, 200 MiB unpacked):",
+      "copying path '/nix/store/x' from 'https://cache.nixos.org'...",
+      "copying path '/nix/store/y' from 'https://cache.nixos.org'...",
+      "building '/nix/store/a.drv'...",
+      "building '/nix/store/b.drv'...",
+      "building '/nix/store/c.drv'...",
+      "activating the configuration...",
+      "setting up /etc...",
+    ])
+      line(l);
+    expect(got).toEqual([
+      { label: "building 0 of 2", frac: 0 },
+      { label: "downloading 0 of 3 · building 0 of 2", frac: 0 },
+      { label: "downloading 1 of 3 · building 0 of 2", frac: 0.2 },
+      { label: "downloading 2 of 3 · building 0 of 2", frac: 0.4 },
+      { label: "downloading 2 of 3 · building 1 of 2", frac: 0.6 },
+      { label: "downloading 2 of 3 · building 2 of 2", frac: 0.8 },
+      // A third build nix didn't count doesn't go past it.
+      { label: "activating" },
+      { label: "activating" },
+    ]);
+  });
+
+  test("counts one of each when nix says there's only one", () => {
+    const got: string[] = [];
+    const line = rebuildPhases((p) => got.push(p.label));
+    for (const l of ["this derivation will be built:", "this path will be fetched (1 MiB download):", "copying path '/nix/store/x'", "building '/nix/store/a.drv'"]) line(l);
+    expect(got).toEqual(["building 0 of 1", "downloading 0 of 1 · building 0 of 1", "downloading 1 of 1 · building 0 of 1", "downloading 1 of 1 · building 1 of 1"]);
+  });
+});
+
+// The distro up and every step through join run, fleetd not yet started.
+async function joined(s: Setup) {
+  w.distros.set("fleet", { running: true, version: 2 });
+  await s.run("config", { memory: 4096, slots: 3 });
+  await s.run("apply");
+  await s.run("device");
+  await s.run("join", { confirmed: true });
+}
+
 describe("the setup", () => {
   test("has no steps off Windows", async () => {
     expect(await new Setup(deps({ platform: "linux" })).status()).toEqual({ platform: "linux", steps: [], complete: false });
@@ -379,6 +438,62 @@ describe("the setup", () => {
     expect(events).toEqual([{ type: "fleet_setup", step: "kvm", state: "todo" }]);
     expect(step(await s.status(), "kvm").state).toBe("ok");
     s.release();
+  });
+
+  test("tells the download's progress as it comes, and the running step has the latest", async () => {
+    // The tarball in three chunks, 600 ms apart; the status asked mid-way.
+    let s!: Setup;
+    let mid: any;
+    const chunks = [TARBALL.slice(0, 6), TARBALL.slice(6, 12), TARBALL.slice(12)];
+    const fetch_ = async () =>
+      new Response(
+        new ReadableStream({
+          async pull(c) {
+            const chunk = chunks.shift();
+            if (!chunk) return c.close();
+            clock += 600;
+            if (chunks.length === 1) mid = await s.status();
+            c.enqueue(chunk);
+          },
+        }),
+      );
+    s = new Setup(deps({ fetch: fetch_ as unknown as typeof fetch }));
+    const events: SetupEvent[] = [];
+    s.on((e) => events.push(e));
+    const got = await s.run("distro", { confirmed: true });
+    expect(step(got, "distro").state).toBe("ok");
+    const progress = events.filter((e) => e.progress).map((e) => e.progress!.frac);
+    expect(progress).toEqual([6 / TARBALL.length, 12 / TARBALL.length, 1]);
+    expect(step(mid, "distro")).toMatchObject({ state: "running", progress: { frac: 6 / TARBALL.length } });
+    expect(events.filter((e) => e.line?.startsWith("downloading"))).toHaveLength(1);
+  });
+
+  test("lets go of the download when it's cancelled, and only that", async () => {
+    let started!: () => void;
+    const fetching = new Promise<void>((r) => (started = r));
+    const fetch_ = async (_: string, init: RequestInit) =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(TARBALL.slice(0, 4));
+            init.signal!.addEventListener("abort", () => c.error(new Error("aborted")));
+            started();
+          },
+        }),
+      );
+    const s = new Setup(deps({ fetch: fetch_ as unknown as typeof fetch }));
+    expect(s.cancel()).toBe(false);
+    const done = s.run("distro", { confirmed: true });
+    await fetching;
+    expect(s.cancel()).toBe(true);
+    const got = await done;
+    expect(step(got, "distro")).toMatchObject({ state: "failed", detail: "the download was cancelled" });
+    expect(existsSync(join(dir, "wsl", "nixos-wsl-2605.7.2-nixos.wsl.part"))).toBe(false);
+    expect(w.distros.size).toBe(0);
+    // Another step's can't be.
+    const update = s.run("update");
+    expect(s.cancel()).toBe(false);
+    await update;
   });
 
   test("throws away a download whose hash is wrong", async () => {
@@ -501,6 +616,41 @@ describe("the setup", () => {
     expect(got.health).toMatchObject({ running: false });
     expect(w.calls.slice(calls).filter((c) => c.startsWith("wsl.exe -d"))).toEqual([]);
   }, 15_000);
+
+  test("says what of the config and the switch doesn't match", async () => {
+    w.distros.set("fleet", { running: true, version: 2 });
+    const s = new Setup(deps());
+    await s.run("config");
+    w.files.set(`${FLAKE_DIR}/flake.nix`, "{ edited }");
+    expect(step(await s.status(), "config")).toMatchObject({ state: "todo", detail: `${FLAKE_DIR}/flake.nix isn't the one written`, action: { label: "write config" } });
+    await s.run("config");
+    await s.run("apply");
+    w.hostname = "nixos";
+    expect(step(await s.status(), "apply")).toMatchObject({ state: "todo", detail: `the hostname is nixos, not ${ENV}`, action: { label: "apply config" } });
+    w.hostname = ENV;
+    w.groups = "nixos wheel";
+    expect(step(await s.status(), "apply").detail).toBe("nixos isn't in the kvm group");
+  });
+
+  test("waits on fleetd running and not heard from, checking again in 30 s", async () => {
+    const s = new Setup(deps());
+    await joined(s);
+    w.fleetd = true;
+    let got = step(await s.status(), "fleetd");
+    expect(got).toMatchObject({ state: "todo", detail: "fleetd is running, not checked in yet", retry: 30 });
+    expect(got.action).toBeUndefined();
+    // Since this PC was enrolled, and before it: an earlier install's.
+    seen = new Date(clock - 7 * 3_600_000).toISOString();
+    expect(step(await s.status(), "fleetd").detail).toBe("fleetd is running, not checked in yet; omni-desktop was last heard from 7h ago, an earlier install");
+    clock += 20 * 60_000;
+    seen = new Date(clock - 600_000).toISOString();
+    expect(step(await s.status(), "fleetd").detail).toBe("fleetd is running, not checked in yet; last checked in 10m ago");
+    seen = new Date(clock - 5_000).toISOString();
+    got = step(await s.status(), "fleetd");
+    expect(got.state).toBe("ok");
+    expect(got.retry).toBeUndefined();
+    s.release();
+  });
 
   test("writes the config again for a new version of the app", async () => {
     w.distros.set("fleet", { running: true, version: 2 });
