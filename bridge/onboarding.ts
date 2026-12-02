@@ -18,11 +18,11 @@ import { toPhrase } from "../lib/e2ee/phrase";
 import { showCode } from "../lib/e2ee/wire";
 
 // What the page shows of a join: its code to type on the other device and
-// when it expires (ms), then the six digits to check, then the account or
-// why not. Accepted once
-// the digits are said to match: from then it's on its way to being this
-// machine's account, and isn't ended for another.
-export type JoinView = { code?: string; qr?: string; expires?: number; sas?: string; accepted?: boolean; account?: string; error?: string };
+// when it expires (ms), then the six digits to check, then the account
+// (with this machine's name in it, and the approving device's) or why not.
+// Accepted once the digits are said to match: from then it's on its way to
+// being this machine's account, and isn't ended for another.
+export type JoinView = { code?: string; qr?: string; expires?: number; sas?: string; accepted?: boolean; account?: string; name?: string; by?: string; error?: string };
 
 type Join = { view: JoinView; answer?: (ok: boolean) => void; shown: Promise<void>; ended?: boolean };
 let join: Join | undefined;
@@ -94,9 +94,9 @@ function startJoin(ready: () => Promise<void>): Join {
       }),
   };
   joinAccount(ui, hostname(), pass())
-    .then(async (account) => {
+    .then(async ({ account, by }) => {
       await start(ready);
-      j.view = { account };
+      j.view = { account, name: hostname(), ...(by && { by }) };
     })
     .catch((e) => (j.view = { error: /timed out/.test((e as Error).message) ? "the code expired" : (e as Error).message }))
     .finally(() => {

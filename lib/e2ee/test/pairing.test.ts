@@ -66,7 +66,7 @@ describe("a pairing code", () => {
 });
 
 describe("pairing", () => {
-  it("gives the new device the root and a cert for itself", async () => {
+  it("gives the new device the root, a cert for itself and the approver's name", async () => {
     const root = newRoot();
     const relay = mailbox();
     const dev = newDevice();
@@ -77,10 +77,11 @@ describe("pairing", () => {
       pairNew(relay, dev, "phone", { show: (c, q) => ((code = c), (qr = q)), confirm: p.newSide }, fast),
       (async () => {
         while (!code) await new Promise((r) => setTimeout(r, 1));
-        return approve(relay, root, code, { confirm: p.oldSide }, fast);
+        return approve(relay, root, code, { confirm: p.oldSide, name: "omni-laptop" }, fast);
       })(),
     ]);
     expect(got.root).toEqual(root);
+    expect(got.by).toBe("omni-laptop");
     expect(got.cert).toEqual(cert);
     expect(checkCert(accountKeys(root).id, got.cert)).toBeNull();
     expect(got.cert.body.device).toBe(dev.id);

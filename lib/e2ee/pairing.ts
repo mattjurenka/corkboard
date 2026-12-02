@@ -59,21 +59,23 @@ function channel(secret: Uint8Array, pub: Uint8Array, t: PairTranscript): Uint8A
 }
 
 export type Delivery = { nonce: string; ciphertext: string };
-export type Payload = { root: string; cert: Signed<DeviceCert> };
+// by: the approving device's name, for the new one to say who let it in.
+export type Payload = { root: string; cert: Signed<DeviceCert>; by?: string };
 
-export function deliver(approver: KeyPair, t: PairTranscript, root: Uint8Array, cert: Signed<DeviceCert>): Delivery {
-  const s = seal(channel(approver.secret, fromB64url(t.box), t), utf8(JSON.stringify({ root: b64url(root), cert } satisfies Payload)), transcriptBytes(t));
+export function deliver(approver: KeyPair, t: PairTranscript, root: Uint8Array, cert: Signed<DeviceCert>, by?: string): Delivery {
+  const s = seal(channel(approver.secret, fromB64url(t.box), t), utf8(JSON.stringify({ root: b64url(root), cert, ...(by && { by }) } satisfies Payload)), transcriptBytes(t));
   return { nonce: b64url(s.nonce), ciphertext: b64url(s.ciphertext) };
 }
 
-export function receive(device: Device, t: PairTranscript, d: Delivery): { root: Uint8Array; cert: Signed<DeviceCert> } {
+export function receive(device: Device, t: PairTranscript, d: Delivery): { root: Uint8Array; cert: Signed<DeviceCert>; by?: string } {
   const plain = open(channel(device.box.secret, fromB64url(t.approver), t), { nonce: fromB64url(d.nonce), ciphertext: fromB64url(d.ciphertext) }, transcriptBytes(t), "pairing delivery");
   const p = JSON.parse(fromUtf8(plain)) as Payload;
   const root = fromB64url(p.root);
   // What came is only good if it is this device's, under that root's account.
   const account = accountKeys(root);
   if (p.cert?.body?.account !== account.id || p.cert.body.device !== device.id || p.cert.body.box !== t.box) throw new Error("pairing delivery: the certificate isn't for this device");
-  return { root, cert: p.cert };
+  const by = typeof p.by === "string" && p.by.length <= 100 ? p.by : undefined;
+  return { root, cert: p.cert, ...(by && { by }) };
 }
 
 // QR codes carry the box key too, so a scan needs no short code compared on the approving side.
@@ -126,7 +128,7 @@ export async function pairNew(
   name: string,
   ui: { show(code: string, qr: string, expires: number): void; confirm(sas: string): Promise<boolean> },
   w: Wait = {},
-): Promise<{ root: Uint8Array; cert: Signed<DeviceCert> }> {
+): Promise<{ root: Uint8Array; cert: Signed<DeviceCert>; by?: string }> {
   const { code, secret, expires } = await relay.create();
   ui.show(code, qrPayload(code, device), expires);
   try {
@@ -154,12 +156,13 @@ export async function pairNew(
 
 // The approving device's half, holding the root. box: the new device's
 // box key from its QR, when scanned, checked against the one that joined.
+// ui.name: this device's, told to the new one.
 // The six digits are still shown, for the new device's side of the check.
 export async function approve(
   relay: PairTransport,
   root: Uint8Array,
   code: string,
-  ui: { confirm(sas: string, join: { name: string; device: string }): Promise<boolean> },
+  ui: { confirm(sas: string, join: { name: string; device: string }): Promise<boolean>; name?: string },
   w: Wait & { box?: string } = {},
 ): Promise<Signed<DeviceCert>> {
   // As typed: the transcript has the code as the relay made it.
@@ -175,7 +178,7 @@ export async function approve(
     const t: PairTranscript = { v: 1, code, approver, box: join.box, device: join.device };
     if (!(await ui.confirm(sas(t), join))) throw new Error("pairing: the codes didn't match");
     const cert = certify(accountKeys(root), { id: join.device, box: fromB64url(join.box) }, join.name);
-    await relay.deliver(code, deliver(me, t, root, cert));
+    await relay.deliver(code, deliver(me, t, root, cert, ui.name));
     return cert;
   } catch (e) {
     await relay.cancel(code).catch(() => {});

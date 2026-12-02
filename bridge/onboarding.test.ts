@@ -111,7 +111,7 @@ describe("the first start", () => {
     expect(shown.code).toMatch(/^[0-9A-Z]{5}-[0-9A-Z]{5}$/);
     expect(shown.expires).toBeGreaterThan(Date.now());
     let seen = "";
-    const approved = approve(a.relay, a.root, shown.code, { confirm: async (sas) => ((seen = sas), true) });
+    const approved = approve(a.relay, a.root, shown.code, { confirm: async (sas) => ((seen = sas), true), name: "omni-laptop" });
     const sas = await until(async () => (await m.call("/account")).join?.sas as string | undefined);
     const answered = await m.call("/account/join/confirm", { ok: true });
     expect(answered.join.sas).toBeUndefined();
@@ -119,6 +119,7 @@ describe("the first start", () => {
     await approved;
     expect(sas).toBe(seen);
     expect(await until(async () => (await m.call("/account")).join?.account)).toBe(a.id);
+    expect((await m.call("/account")).join).toMatchObject({ name: expect.any(String), by: "omni-laptop" });
     expect(await m.call("/account")).toMatchObject({ account: true });
     expect(await m.ready()).toBe(1);
   });

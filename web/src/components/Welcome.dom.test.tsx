@@ -40,6 +40,25 @@ describe("Welcome, joining", () => {
   });
 });
 
+describe("Welcome, joined", () => {
+  test("names this machine and who let it in; the account's key on d", async () => {
+    const joined = { account: "1UeG7QJReyCIz5njRJS4do5k4oOT8Gz8v2v7XGAnKak", name: "desktop", by: "omni-laptop" };
+    let started = 0;
+    const call: AccountCall = async () => ({ join: joined });
+    const { el } = render(<Welcome call={call} done={() => started++} resume={joined} />);
+    await settle();
+    expect(el.textContent).toContain("joined as desktop");
+    expect(el.textContent).toContain("approved by omni-laptop");
+    expect(el.textContent).not.toContain(joined.account);
+    const dialog = el.querySelector("[role=dialog]")!;
+    press(dialog, "d");
+    await settle();
+    expect(el.textContent).toContain(`account ${joined.account}`);
+    press(dialog, "Enter");
+    expect(started).toBe(1);
+  });
+});
+
 describe("left", () => {
   test("is m:ss, never below 0:00", () => {
     expect(left(90_500, 0)).toBe("1:31");

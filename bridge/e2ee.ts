@@ -206,6 +206,7 @@ async function recover(args: string[]) {
 
 // This machine into an account another device approves: pair, and the
 // first start's page. The account can't have been made here meanwhile.
+// by: the approving device's name, when it said.
 export async function joinAccount(ui: Parameters<typeof pairNew>[3], name = hostname(), pass?: string) {
   refuseTwice();
   const device = newDevice();
@@ -214,14 +215,14 @@ export async function joinAccount(ui: Parameters<typeof pairNew>[3], name = host
   await store.saveRoot(got.root, pass);
   store.saveDevice(CLOUD, name, device, got.cert);
   await relayFor(device, got.cert).signIn();
-  return got.cert.body.account;
+  return { account: got.cert.body.account, by: got.by };
 }
 
 async function pair(args: string[]) {
   refuseTwice();
   const name = option(args, "--name") ?? hostname();
   const pass = passphrase(args, true);
-  const account = await joinAccount(
+  const { account } = await joinAccount(
     {
       show: (code, qr) => console.log(`On a device that's in the account, run Pair a device (:AgentPair) in corkboard and type:\n\n  ${showCode(code)}\n\n(or scan: ${qr})\nWaiting...`),
       confirm: async (sas) => yes(`The other device shows a six-digit code. Is it ${sas}?`),
@@ -237,6 +238,7 @@ async function approveCode(args: string[]) {
   if (!code) throw new Error("approve takes the code the new device shows, XXXXX-XXXXX");
   const me = await signedIn(args);
   const cert = await approve(me.relay, me.root, code, {
+    name: me.name,
     confirm: async (sas, join) => {
       console.log(`"${join.name}" (${join.device}) wants in.`);
       return yes(`Does it show ${sas}?`);
@@ -270,6 +272,7 @@ export async function pairApprove(typed: string, pass?: string, at: { store: Key
       root,
       code,
       {
+        name: d.name,
         confirm: (sas, join) =>
           new Promise<boolean>((answer) => {
             joined = true;

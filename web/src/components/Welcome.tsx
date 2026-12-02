@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
-type Join = { code?: string; expires?: number; sas?: string; accepted?: boolean; account?: string; error?: string } | null;
+type Join = { code?: string; expires?: number; sas?: string; accepted?: boolean; account?: string; name?: string; by?: string; error?: string } | null;
 export type AccountCall = (path: string, body?: unknown) => Promise<{ error?: string; account?: string; phrase?: string; join?: Join }>;
 
 type Step = { at: "choose" } | { at: "phrase"; words: string[] } | { at: "join"; join: Join } | { at: "recover" };
@@ -30,6 +30,8 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  // The account's key, under a joined account's name, on d.
+  const [details, setDetails] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   // Bumped by back: an answer that comes after it is for a step left.
@@ -126,6 +128,7 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
       else return;
     } else if (join?.account) {
       if (k === "Enter") done();
+      else if (k === "d") setDetails((d) => !d);
       else return;
     } else if (sas) {
       if (k === "Enter" || k === "y") void answer(true);
@@ -208,7 +211,17 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
             />
           </>
         ) : join?.account ? (
-          <p className="mt-row break-words text-primary">{join.account}</p>
+          <>
+            <p className="mt-row">
+              joined{join.name && <> as <span className="text-primary">{join.name}</span></>}
+            </p>
+            {join.by && (
+              <p>
+                approved by <span className="text-primary">{join.by}</span>
+              </p>
+            )}
+            {details && <p className="mt-half break-words text-muted-foreground">account {join.account}</p>}
+          </>
         ) : sas ? (
           <>
             <p className="mt-row">Pair a device</p>
@@ -238,7 +251,10 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
               {hint("⏎", "recover", () => void recover(), true)}
             </>
           ) : join?.account ? (
-            hint("⏎", "start", done, true)
+            <>
+              {hint("d", details ? "hide details" : "details", () => setDetails((d) => !d))}
+              {hint("⏎", "start", done, true)}
+            </>
           ) : sas ? (
             <>
               {hint("esc", "back", back)}
