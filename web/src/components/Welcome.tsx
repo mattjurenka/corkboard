@@ -184,21 +184,26 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
     if (s.ask.every((at, i) => said[i].trim().toLowerCase() === s.words[at].toLowerCase())) return done();
     setError("those aren't the words");
   };
-  const again = () => {
+  const renewals = useRef(0);
+  const renew = () => {
     turn.current++;
     void choose(CHOICES.findIndex(([what]) => what === "join"));
   };
+  // The user's own ask for a new code: it starts the count of automatic ones over.
+  const again = () => {
+    renewals.current = 0;
+    renew();
+  };
   // A code that expired: a new one at once, and a line saying so, rather
   // than the relay's words and a key to press. Not more than a few in a
-  // row, so a relay that keeps ending them says so.
+  // row, so a relay that keeps ending them says so. The count starts over only
+  // with the user's own ask (again), not with a new code on screen.
   const expired = step.at === "join" && step.join?.error === EXPIRED;
-  const renewals = useRef(0);
   useEffect(() => {
-    if (step.at === "join" && step.join?.code) renewals.current = 0;
     if (!expired || renewals.current >= 3) return;
     renewals.current++;
     setRenewed(true);
-    again();
+    renew();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expired]);
   const back = () => {

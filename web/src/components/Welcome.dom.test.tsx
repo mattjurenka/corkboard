@@ -48,6 +48,24 @@ describe("Welcome, joining", () => {
     expect(el.textContent).toContain("that code expired");
     expect(el.textContent).toContain("⏎ new code");
   });
+
+  test("codes that each show and then expire are renewed three times in all, not for ever", async () => {
+    let joins = 0;
+    const call: AccountCall = async (path) =>
+      path === "/account/join" ? (joins++, { join: { code: `CODE${joins}-AAAAA` } }) : { join: { error: "that code expired" } };
+    const { el } = render(<Welcome call={call} done={() => {}} resume={{ error: "that code expired" }} />);
+    // Each code is on screen for a poll (1 s) before it ends.
+    for (let i = 0; i < 6; i++) {
+      await new Promise((r) => setTimeout(r, 1100));
+      await settle();
+    }
+    expect(joins).toBe(3);
+    expect(el.textContent).toContain("⏎ new code");
+    // The user's own ask starts the count over.
+    press(el.querySelector("[role=dialog]")!, "Enter");
+    await settle();
+    expect(joins).toBe(4);
+  }, 20_000);
 });
 
 describe("Welcome, joined", () => {
