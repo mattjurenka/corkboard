@@ -37,6 +37,9 @@ export const left = (expires: number, now: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
+// What the bridge says of a code that ended (bridge/onboarding.ts's EXPIRED).
+const EXPIRED = "that code expired";
+
 const CHOICES = [
   ["create", "make a new account"],
   ["join", "join an account"],
@@ -99,6 +102,8 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
   const [now, setNow] = useState(() => Date.now());
   // The account's key, under a joined account's name, on d.
   const [details, setDetails] = useState(false);
+  // The code on show is a new one, the one before having expired.
+  const [renewed, setRenewed] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const line = useRef<HTMLInputElement>(null);
@@ -183,11 +188,25 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
     turn.current++;
     void choose(CHOICES.findIndex(([what]) => what === "join"));
   };
+  // A code that expired: a new one at once, and a line saying so, rather
+  // than the relay's words and a key to press. Not more than a few in a
+  // row, so a relay that keeps ending them says so.
+  const expired = step.at === "join" && step.join?.error === EXPIRED;
+  const renewals = useRef(0);
+  useEffect(() => {
+    if (step.at === "join" && step.join?.code) renewals.current = 0;
+    if (!expired || renewals.current >= 3) return;
+    renewals.current++;
+    setRenewed(true);
+    again();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expired]);
   const back = () => {
     if (step.at === "join") void call("/account/join/cancel").catch(() => {});
     turn.current++;
     setBusy(false);
     setError(undefined);
+    setRenewed(false);
     setStep({ at: "choose" });
   };
   const recover = async () => {
@@ -387,6 +406,7 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
           <>
             <p className="mt-row">Pair a device</p>
             <p className="mt-half text-center text-large font-bold tracking-[0.3ch] text-primary">{join.code}</p>
+            {renewed && <p className="text-center text-muted-foreground">the last code expired; this one is new</p>}
             {join.qr && !stay && <Qr text={join.qr} />}
             <p className="mt-half">
               on a device in the account: <span className="text-primary">ctrl+shift+p</span> Pair a device, and type this code

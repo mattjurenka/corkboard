@@ -28,17 +28,25 @@ describe("Welcome, joining", () => {
     expect(el.textContent).toContain("joining…");
   });
 
-  test("a code that expired: ⏎ asks for a new one", async () => {
+  test("a code that expired: a new one is asked for at once, and the screen says so", async () => {
     const asked: string[] = [];
-    const call: AccountCall = async (path) => (asked.push(path), path === "/account/join" ? { join: { code: "NEW00-CODE0" } } : { join: { error: "the code expired" } });
-    const { el } = render(<Welcome call={call} done={() => {}} resume={{ error: "the code expired" }} />);
-    await settle();
-    expect(el.textContent).toContain("the code expired");
-    expect(el.textContent).toContain("⏎ new code");
-    press(el.querySelector("[role=dialog]")!, "Enter");
+    const call: AccountCall = async (path) => (asked.push(path), path === "/account/join" ? { join: { code: "NEW00-CODE0" } } : { join: { error: "that code expired" } });
+    const { el } = render(<Welcome call={call} done={() => {}} resume={{ error: "that code expired" }} />);
     await settle();
     expect(asked).toContain("/account/join");
     expect(el.textContent).toContain("NEW00-CODE0");
+    expect(el.textContent).toContain("the last code expired; this one is new");
+    expect(el.textContent).not.toContain("no such pairing");
+  });
+
+  test("a relay that keeps ending them is said, after three new codes", async () => {
+    let joins = 0;
+    const call: AccountCall = async (path) => (path === "/account/join" ? (joins++, { join: { error: "that code expired" } }) : { join: { error: "that code expired" } });
+    const { el } = render(<Welcome call={call} done={() => {}} resume={{ error: "that code expired" }} />);
+    for (let i = 0; i < 8; i++) await settle();
+    expect(joins).toBe(3);
+    expect(el.textContent).toContain("that code expired");
+    expect(el.textContent).toContain("⏎ new code");
   });
 });
 
