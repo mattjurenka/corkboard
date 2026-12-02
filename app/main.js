@@ -62,9 +62,12 @@ app.setDesktopName(`${args.name}.desktop`);
 
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
-// File → Quit and nothing else, and it has no accelerator: the default
-// menu's would take keys (Ctrl+W, Ctrl+Q) that are Vim's.
-Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: "File", submenu: [{ label: "Quit", click: () => app.quit() }] }]));
+// No menu on Windows and Linux: a menu bar would take Alt (Vim's) and the
+// default's accelerators Ctrl+W and Ctrl+Q; Ctrl+Shift+Q (KEYS) quits. On
+// macOS the first menu is the app menu, which must exist to be named and to
+// have Quit in it, with no accelerators of its own: Cmd+Q, Cmd+H and the rest
+// are KEYS' too, and there is no Edit menu, as Cmd+C and Cmd+V are the page's.
+Menu.setApplicationMenu(process.platform === "darwin" ? Menu.buildFromTemplate([{ label: app.name, submenu: [{ label: "Quit", click: () => app.quit() }] }]) : null);
 
 const sameOrigin = (url) => URL.parse(url)?.origin === ORIGIN;
 
