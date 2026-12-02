@@ -20,7 +20,7 @@
     "login": "bun bridge/cloud.ts login",
     "test:fleet": "bun test --isolate fleet/fleetd fleet/guest",
     "test:e2ee": "bun test --isolate lib/harden.test.ts lib/e2ee bridge/keystore bridge/forge bridge/node forge",
-    "test:lib": "bun test lib/think.test.ts lib/acp lib/memory lib/model fleet/caps packaging",
+    "test:lib": "bun test lib/think.test.ts lib/acp lib/memory lib/model fleet/caps packaging app/instance.test.ts",
     "test:bridge": "bun test --isolate ./bridge/{agents,guard,publish,e2ee,listen,record,dirs,away,cloud-session,sessions,boards,acp,forge-git,wsl,fleet-host,fleet-certify,main,device-revoke}.test.ts",
     "test:mcp": "bun test ./mcp",
     "test:nvim": "bun test ./nvim/hooks ./nvim/*.test.ts",

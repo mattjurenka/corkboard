@@ -28,6 +28,7 @@
 
 import { app, BrowserWindow, dialog, Menu, net, session, shell } from "electron";
 import { join } from "node:path";
+import { secondLaunch } from "./instance.js";
 import { bundledGit, bundledRg, loginPath, startBridge, which } from "./bridge.js";
 
 function parse(argv) {
@@ -61,8 +62,9 @@ app.setDesktopName(`${args.name}.desktop`);
 
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
-// Off before the first window, or it gets the default menu's accelerators.
-Menu.setApplicationMenu(null);
+// File → Quit and nothing else, and it has no accelerator: the default
+// menu's would take keys (Ctrl+W, Ctrl+Q) that are Vim's.
+Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: "File", submenu: [{ label: "Quit", click: () => app.quit() }] }]));
 
 const sameOrigin = (url) => URL.parse(url)?.origin === ORIGIN;
 
@@ -143,7 +145,7 @@ function setup(win) {
           "Cmd+Ctrl+KeyF": fullScreen,
           "Cmd+Alt+KeyI": () => wc.toggleDevTools(),
         }
-      : { F11: fullScreen }),
+      : { F11: fullScreen, "Ctrl+Shift+KeyQ": () => app.quit() }),
   };
   wc.on("before-input-event", (e, input) => {
     if (input.type !== "keyDown") return;
@@ -233,14 +235,14 @@ function open(url) {
 
 app.on("second-instance", (_e, argv) => {
   const [win] = BrowserWindow.getAllWindows();
-  if (args.one && win) {
-    if (win.isMinimized()) win.restore();
-    return win.focus();
-  }
   const url = parse(argv.slice(app.isPackaged ? 1 : 2)).url;
-  // Only this app's own bridge: another origin's page would get this
-  // profile's permissions.
-  open(url && sameOrigin(url) ? url : undefined);
+  // Only this app's own bridge's page opens (another origin's would get this
+  // profile's permissions); a launch with none, the Start menu's, brings
+  // the running window forward (instance.js).
+  const got = secondLaunch({ one: args.one, url, sameOrigin, windows: win ? 1 : 0 });
+  if (got.do === "open") return open(got.url);
+  if (win.isMinimized()) win.restore();
+  win.focus();
 });
 
 // What a page may ask for: notifications (attention.ts) and the clipboard
