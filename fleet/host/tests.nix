@@ -105,6 +105,14 @@ let
       && u.wantedBy == [ "multi-user.target" ]
       && lib.elem "network-online.target" u.after && lib.elem "polkit.service" u.after
       && !(wsl.systemd.user.services ? corkboard-fleetd);
+    # Enrolled first: started by its device file's coming, not before.
+    wslFleetdWaitsForItsDevice =
+      let
+        c = onWsl (sample // { node = { url = "https://n.example"; device = "/home/tester/device.json"; }; });
+      in
+      c.systemd.services.corkboard-fleetd.unitConfig.ConditionPathExists == "/home/tester/device.json"
+      && c.systemd.paths.corkboard-fleetd.pathConfig.PathExists == "/home/tester/device.json"
+      && !(wsl.systemd.paths ? corkboard-fleetd);
     wslMasksTheConsoleGetty = !wsl.systemd.services."getty@tty1".enable && !wsl.systemd.services."autovt@tty1".enable;
     wslWaitsToJoin = wslManifest.waitToJoin && failing wsl == [ ];
     wslMayJoinAtOnce = !((builtins.fromJSON (onWsl (sample // { waitToJoin = false; })).environment.etc."corkboard/fleet.json".text) ? waitToJoin);

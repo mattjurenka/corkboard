@@ -14,6 +14,8 @@
 { pkgs, lib, config, ... }:
 let
   cfg = config.my.agentVms;
+  # fleetd's relay-only device file (options.nix's node), if it has one.
+  fleetDevice = if cfg.node == null then null else cfg.node.device or null;
   plans = cfg.plans;
 
   # Only the VMs this host actually asked for.
@@ -1750,6 +1752,8 @@ in
           wants = [ "network-online.target" ];
           after = [ "network-online.target" "dbus.service" "polkit.service" ];
           path = [ pkgs.systemd pkgs.git pkgs.coreutils ];
+          # Not before the setup's device step enrolls it (fleetDevice).
+          unitConfig.ConditionPathExists = lib.mkIf (fleetDevice != null) fleetDevice;
           serviceConfig = {
             User = cfg.owner;
             Group = "users";
@@ -1828,6 +1832,12 @@ in
       };
     };
     # (Its system unit, on WSL, is with the others in systemd.services.)
+    # There it waits for its device file, written after the distro's first
+    # switch, and starts once it's there.
+    systemd.paths.corkboard-fleetd = lib.mkIf (manifest.slots != { } && cfg.package != null && cfg.wsl && fleetDevice != null) {
+      wantedBy = [ "multi-user.target" ];
+      pathConfig.PathExists = fleetDevice;
+    };
 
     environment.systemPackages =
       lib.optional (manifest.slots != { } && cfg.package != null) cfg.package
