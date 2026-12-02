@@ -84,6 +84,21 @@ describe("Welcome, a new account", () => {
     expect(el.textContent).toContain("w24");
   });
 
+  test("no invite: ^l makes it on this machine only, and a plain l is typed", async () => {
+    const asked: unknown[] = [];
+    const call: AccountCall = async (_path, body) => (asked.push(body), body ? { account: "A", phrase: PHRASE } : { error: "an invite is wanted", invite: true });
+    const { el } = render(<Welcome call={call} done={() => {}} />);
+    press(el.querySelector("[role=dialog]")!, "1");
+    await settle();
+    expect(el.textContent).toContain("^l on this machine only");
+    const field = el.querySelector<HTMLInputElement>("input[aria-label=invite]")!;
+    expect(press(field, "l").defaultPrevented).toBe(false);
+    expect(press(field, "l", { ctrlKey: true }).defaultPrevented).toBe(true);
+    await settle();
+    expect(asked).toEqual([undefined, { local: true }]);
+    expect(el.textContent).toContain("w24");
+  });
+
   test("the relay wasn't reached: l makes it on this machine only", async () => {
     const asked: unknown[] = [];
     const call: AccountCall = async (_path, body) => (asked.push(body), body ? { account: "A", phrase: PHRASE } : { error: "corkboard.fyi didn't answer", offline: true });

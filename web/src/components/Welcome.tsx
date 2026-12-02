@@ -208,7 +208,7 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
     setStep({ at: "check", words: w, ask: pickThree(w.length) });
   };
 
-  const join =step.at === "join" ? step.join : null;
+  const join = step.at === "join" ? step.join : null;
   const sas = join?.sas && !join.account && !join.error;
   // The digits said to match: the join goes on, and esc doesn't leave it.
   const stay = !!join?.accepted && !join.error;
@@ -225,6 +225,7 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
       else return;
     } else if (step.at === "invite") {
       if (k === "Escape") back();
+      else if (e.ctrlKey && k === "l") void create({ local: true });
       else if (k === "Enter" && invite.trim()) void create({ invite: invite.trim() });
       else return;
     } else if (step.at === "offline") {
@@ -402,6 +403,7 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
           ) : step.at === "invite" ? (
             <>
               {hint("esc", "back", back)}
+              {hint("^l", "on this machine only", () => void create({ local: true }))}
               {hint("⏎", "make it", () => invite.trim() && void create({ invite: invite.trim() }), true)}
             </>
           ) : step.at === "offline" ? (
