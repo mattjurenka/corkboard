@@ -55,6 +55,13 @@ describe("the checklist", () => {
     expect(texts.filter((t: string) => t.startsWith("      downloading"))).toEqual(log.slice(4).map((l) => `      ${l}`));
   });
 
+  test("keeps a failed step's last lines under it, all the bridge kept", () => {
+    const log = Array.from({ length: 12 }, (_, i) => `building ${i}`);
+    const steps = STATUS.steps.map((s) => (s.id === "distro" ? { ...s, state: "failed", detail: "a unit failed", log } : s));
+    const texts = render({ ...STATUS, steps }).lines.map((l: string[]) => l[0]);
+    expect(texts.filter((t: string) => t.startsWith("      building"))).toEqual(log.map((l) => `      ${l}`));
+  });
+
   test("once done, is a line of health and the toggles", () => {
     const got = render({ ...STATUS, complete: true, paused: false, alwaysOn: true, health: { running: true, fleetd: true, seen: null, reachable: true } });
     expect(got.lines).toEqual([

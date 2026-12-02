@@ -14,6 +14,7 @@ import {
   type Deps,
   type Held,
   JOINED_MARKER,
+  PROFILE,
   type Ran,
   type Run,
   type SetupEvent,
@@ -130,6 +131,8 @@ const ACCOUNT: Account = { nodeUrl: NODE_URL, defaultAccount: "personal", repos:
 const TARBALL = new TextEncoder().encode("a NixOS-WSL tarball");
 const RELEASE = { asset: "nixos.wsl", size: TARBALL.length, sha256: createHash("sha256").update(TARBALL).digest("hex") };
 
+const BANNER = "\nWelcome to your new NixOS-WSL system!\n\nPlease run `sudo nix-channel --update` and `sudo nixos-rebuild switch` now.\n\n";
+
 class FakeWsl {
   calls: string[] = [];
   installed = true; // wsl --status works
@@ -144,6 +147,8 @@ class FakeWsl {
   failed: string[] = [];
   rebuild = 0;
   virt = "True True";
+  // A fresh NixOS-WSL: a login shell greets before the script's output.
+  banner = true;
   // What wsl.exe writes in: UTF-16LE, or UTF-8 as with WSL_UTF8=1.
   utf16 = true;
 
@@ -196,8 +201,11 @@ class FakeWsl {
       const d = this.distros.get(a[1]);
       if (!d) return this.wsl("There is no distribution with the supplied name.\r\n", 1);
       d.running = true;
-      const script = a[a.length - 1];
-      return said(this.inside(script, a[3], o.input));
+      let script = a[a.length - 1];
+      if (script.startsWith(PROFILE)) script = script.slice(PROFILE.length);
+      const r = this.inside(script, a[3], o.input);
+      if (a.includes("-lc") && this.banner) r.out = BANNER + r.out;
+      return said(r);
     }
     throw new Error(`no ${line}`);
   };
@@ -226,7 +234,8 @@ class FakeWsl {
     if (script.startsWith("nixos-rebuild switch")) {
       expect(user).toBe("root");
       expect(script).toContain(`${FLAKE_DIR}#${ENV}`);
-      if (this.rebuild === 0) {
+      if (this.failed.length === 0) {
+        this.banner = false;
         this.hostname = ENV;
         this.groups = "nixos wheel kvm";
       }
@@ -280,7 +289,8 @@ function deps(over: Partial<Deps> = {}): Deps {
     version: () => "0.1.0-rc10",
     environment: ENV,
     account: async () => ACCOUNT,
-    seen: async () => seen,
+    // fleetd checks in once joined (fleet/fleetd/queue.ts's step).
+    seen: async () => (w.files.has(JOINED_MARKER) ? seen : null),
     sign: async (device, box, name) => (signed.push(`${device} ${box} ${name}`), { body: { device, box } }),
     checkIn: { wait: 0, every: 1 },
     release: RELEASE,
@@ -356,10 +366,19 @@ describe("the setup", () => {
     got = await s.run("distro", { action: "fix", confirmed: true });
     expect(w.calls).toContain(`wsl.exe --import fleet ${join(dir, "wsl", "fleet")} ${join(dir, "wsl", "nixos-wsl-2605.7.2-nixos.wsl")} --version 2`);
     expect(step(got, "distro").state).toBe("ok");
-    // The tarball's gone once imported; the distro isn't started to check the next step.
+    // The tarball's gone once imported. The distro's held up from now on,
+    // so WSL doesn't stop it mid-setup, and the step that waited on it to
+    // start is checked again once it has.
     expect(readdirSync(join(dir, "wsl"))).toEqual(["fleet"]);
     expect(step(got, "kvm")).toMatchObject({ state: "todo", detail: "fleet is stopped", action: { id: "start", label: "start fleet" } });
-    expect(w.distros.get("fleet")!.running).toBe(false);
+    expect(held.map((h) => h.cmd.join(" "))).toEqual(["wsl.exe -d fleet -u root --exec /run/current-system/sw/bin/cat"]);
+    const events: SetupEvent[] = [];
+    s.on((e) => events.push(e));
+    await Bun.sleep(5);
+    expect(w.distros.get("fleet")!.running).toBe(true);
+    expect(events).toEqual([{ type: "fleet_setup", step: "kvm", state: "todo" }]);
+    expect(step(await s.status(), "kvm").state).toBe("ok");
+    s.release();
   });
 
   test("throws away a download whose hash is wrong", async () => {
@@ -408,18 +427,21 @@ describe("the setup", () => {
     expect(w.files.get(`${FLAKE_DIR}/flake.nix`)).toBe(hostFlake({ version: "0.1.0-rc10", environment: ENV, slots: 3, memory: 4096, system: "x86_64-linux", ...ACCOUNT }));
     expect(step(got, "config")).toMatchObject({ state: "ok", detail: "3 × 4 GiB" });
 
-    // A switch with a failed unit fails, with that unit's journal.
+    // A switch with a failed unit fails, with that unit's journal, which
+    // stays under the step.
     w.rebuild = 4;
     w.failed = ["corkboard-fleetd.service"];
     events.length = 0;
     got = await s.run("apply");
     expect(step(got, "apply")).toMatchObject({ state: "failed", detail: "corkboard-fleetd.service failed" });
     expect(events.filter((e) => e.line).map((e) => e.line)).toContain("fleetd: no manifest");
+    expect(step(got, "apply").log).toContain("fleetd: no manifest");
     expect(w.calls.some((c) => c.includes("journalctl -u 'corkboard-fleetd.service'"))).toBe(true);
-    w.rebuild = 0;
+    // 4 with none failed (the owner's user units, without a session bus): passed, with a warning.
     w.failed = [];
     got = await s.run("apply");
     expect(step(got, "apply").state).toBe("ok");
+    expect(events.filter((e) => e.line).map((e) => e.line)).toContain("warning: the switch exited 4 with no unit failed");
     expect(events.at(-1)).toEqual({ type: "fleet_setup", step: "apply", state: "ok" });
 
     got = await s.run("device");
@@ -435,25 +457,25 @@ describe("the setup", () => {
     expect(iniGet(readFileSync(join(dir, ".wslconfig"), "utf8"), "wsl2", "networkingMode")).toBe("mirrored");
     expect(step(got, "network").state).toBe("ok");
 
-    // fleetd started, and the Worker hears from it.
-    expect(step(got, "fleetd")).toMatchObject({ state: "todo", detail: "fleetd isn't running" });
+    // Joined, after a yes: fleetd checks in only then.
     seen = new Date(clock - 5_000).toISOString();
-    got = await s.run("fleetd");
-    expect(w.fleetd).toBe(true);
-    expect(step(got, "fleetd").state).toBe("ok");
-
     const join_ = step(got, "join");
     expect(join_.action).toEqual({ id: "fix", label: "join with 3 agents, 13.5 GiB", confirm: "run 3 agents with 4 GiB each on this pc" });
-    expect(held).toEqual([]);
     expect(() => s.run("join")).not.toThrow();
     await Bun.sleep(5);
     expect(w.files.has(JOINED_MARKER)).toBe(false);
     got = await s.run("join", { confirmed: true });
     expect(JSON.parse(w.files.get(JOINED_MARKER)!)).toEqual({ v: 1, slots: 3, memory: 4096, at: "2026-12-01T12:00:00.000Z" });
+
+    // fleetd started, and the Worker hears from it.
+    expect(step(got, "fleetd")).toMatchObject({ state: "todo", detail: "fleetd isn't running" });
+    got = await s.run("fleetd");
+    expect(w.fleetd).toBe(true);
+    expect(step(got, "fleetd").state).toBe("ok");
     expect(got.complete).toBe(true);
     expect(got.health).toEqual({ running: true, fleetd: true, seen, reachable: true });
 
-    // Held up, and again when it ends.
+    // Held up since the distro was there, and again when it ends.
     expect(held.map((h) => h.cmd.join(" "))).toEqual(["wsl.exe -d fleet -u root --exec /run/current-system/sw/bin/cat"]);
     clock += 120_000;
     held[0].exit();

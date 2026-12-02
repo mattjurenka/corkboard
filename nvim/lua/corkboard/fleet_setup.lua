@@ -8,7 +8,8 @@
 local M = {}
 
 local MARK = { ok = "✓", todo = "○", running = "◐", failed = "✗", blocked = "·" }
--- Lines of a running step's output shown under it.
+-- Lines of a running step's output shown under it; a failed one's last
+-- lines (the bridge keeps 30) all show.
 M.TAIL = 8
 
 local function nil_if_null(v)
@@ -63,7 +64,7 @@ function M.view(status, logs, asking)
     table.insert(steps, {
       id = "setup:" .. s.id, step = s.id, title = s.title, state = s.state, mark = MARK[s.state] or "·",
       detail = nil_if_null(s.detail), button = a and a.label or nil,
-      log = s.state == "running" and vim.list_slice(log, math.max(1, #log - M.TAIL + 1)) or nil,
+      log = (s.state == "running" and vim.list_slice(log, math.max(1, #log - M.TAIL + 1))) or (s.state == "failed" and #log > 0 and log) or nil,
     })
   end
   return { complete = false, environment = nil_if_null(status.environment), steps = steps, asking = asking }

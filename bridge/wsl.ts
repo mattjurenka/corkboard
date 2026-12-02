@@ -67,6 +67,8 @@ const MIN_WSL = [2, 0, 0];
 const SEEN_WITHIN = 180_000;
 // The distro's own tools, whatever PATH wsl.exe hands it.
 const BIN = "/run/current-system/sw/bin";
+// /etc/profile, quietly, before each script inside the distro (inside).
+export const PROFILE = ". /etc/profile >/dev/null 2>&1 </dev/null; ";
 
 // ---- wsl.exe's output ------------------------------------------------------
 
@@ -207,7 +209,9 @@ export function parseSize(s: string | undefined): number | undefined {
 
 // ---- the steps -----------------------------------------------------------------
 
-export const STEPS = ["windows", "update", "distro", "kvm", "config", "apply", "device", "network", "fleetd", "join"] as const;
+// Joined before fleetd's check-in: a WSL host's fleetd waits to be joined
+// (fleet/host/host.nix's waitToJoin) and only then tells the Worker it's there.
+export const STEPS = ["windows", "update", "distro", "kvm", "config", "apply", "device", "network", "join", "fleetd"] as const;
 export type StepId = (typeof STEPS)[number];
 
 export const TITLES: { readonly [K in StepId]: string } = {
@@ -219,8 +223,8 @@ export const TITLES: { readonly [K in StepId]: string } = {
   apply: "host config applied",
   device: "device enrolled",
   network: "node reachable",
-  fleetd: "fleetd checked in",
   join: "joined the queue",
+  fleetd: "fleetd checked in",
 };
 
 export type StepState = "ok" | "todo" | "running" | "failed" | "blocked";
@@ -253,7 +257,8 @@ type Saved = {
   config?: { slots: number; memory: number; version: string; environment: string; nodeUrl: string; hash: string };
   // The flake hash the apply step switched to.
   applied?: string;
-  failed?: { step: StepId; detail: string };
+  // A step's last failure, and the end of what it said.
+  failed?: { step: StepId; detail: string; log?: string[] };
   paused?: boolean;
   alwaysOn?: boolean;
 };
@@ -360,9 +365,11 @@ export class Setup {
     return this.d.run(["wsl.exe", ...args], { timeout, line: log });
   }
 
-  // A bash script inside the distro, as user.
+  // A bash script inside the distro, as user, with a login's environment
+  // but not what a login prints: NixOS-WSL's welcome, until the first
+  // rebuild, would be read as the script's output.
   private inside(script: string, o: { user?: string; input?: string; log?: Log; timeout?: number } = {}) {
-    return this.d.run(["wsl.exe", "-d", DISTRO, "-u", o.user ?? OWNER, "--exec", `${BIN}/bash`, "-lc", script], { input: o.input, timeout: o.timeout ?? 60_000, line: o.log });
+    return this.d.run(["wsl.exe", "-d", DISTRO, "-u", o.user ?? OWNER, "--exec", `${BIN}/bash`, "-c", PROFILE + script], { input: o.input, timeout: o.timeout ?? 60_000, line: o.log });
   }
 
   private async look(saved: Saved): Promise<Ctx> {
@@ -578,13 +585,16 @@ export class Setup {
       if (!c) throw new Error("there's no config to apply");
       const r = await this.inside(`nixos-rebuild switch --flake ${FLAKE_DIR}#${c.environment} --option experimental-features 'nix-command flakes' 2>&1`, { user: "root", log, timeout: 3_600_000 });
       const failed = await this.failedUnits();
-      if (r.code === 4 || failed.length > 0) {
+      if (failed.length > 0) {
         const f = failed[0];
-        const journal = f ? (await this.inside(`journalctl ${f.user ? "--user-unit" : "-u"} ${shq(f.unit)} -n 30 --no-pager -o cat`, { user: "root" })).out.trim() : "";
+        const journal = (await this.inside(`journalctl ${f.user ? "--user-unit" : "-u"} ${shq(f.unit)} -n 30 --no-pager -o cat`, { user: "root" })).out.trim();
         if (journal) for (const l of journal.split("\n")) log(l);
-        throw new Error(f ? `${f.unit} failed` : "a unit failed");
+        throw new Error(`${f.unit} failed`);
       }
-      if (r.code !== 0) throw new Error(`nixos-rebuild: ${last(r)}`);
+      // 4 with no unit failed: what's left is the owner's user units, which
+      // under WSL can't be reloaded without a session bus.
+      if (r.code === 4) log("warning: the switch exited 4 with no unit failed");
+      else if (r.code !== 0) throw new Error(`nixos-rebuild: ${last(r)}`);
       ctx.saved.applied = c.hash;
       // A user's new groups come with its next login: the distro's next start.
       await this.wsl(["--terminate", DISTRO], log);
@@ -704,7 +714,7 @@ export class Setup {
       }
       // A step that just failed says why, with its action to try again.
       const failed = saved.failed?.step === id ? saved.failed : undefined;
-      steps.push({ id, title, state: failed ? "failed" : (c.state ?? "todo"), detail: failed?.detail ?? c.detail, ...(c.action && { action: c.action }) });
+      steps.push({ id, title, state: failed ? "failed" : (c.state ?? "todo"), detail: failed?.detail ?? c.detail, ...(c.action && { action: c.action }), ...(failed?.log?.length && { log: failed.log }) });
       stop = true;
     }
     // What passed, onto the file as it is now (a step may have finished
@@ -769,15 +779,15 @@ export class Setup {
     } catch (e) {
       state = "failed";
       detail = (e as Error).message;
-      saved.failed = { step: id, detail };
       log(detail);
+      saved.failed = { step: id, detail, log: busy.log.slice(-30) };
     } finally {
       this.busy = undefined;
       this.save(saved);
     }
     this.emit({ type: "fleet_setup", step: id, state, ...(detail && { detail }) });
     const status = await this.status();
-    if (status.complete) this.keepAlive(status);
+    this.keepAlive(status);
     return status;
   }
 
@@ -798,14 +808,22 @@ export class Setup {
 
   // ---- keep-alive
 
-  // Held while setup's done and not paused; given the status, or it looks.
+  // Held from the distro's import on, setup done or not, unless paused;
+  // given the status, or it looks. Left idle, WSL stops the distro within
+  // a minute, mid-step. A step waiting on it to start is checked again
+  // once it has.
   async keepAlive(known?: Status) {
     if (this.d.platform !== "win32") return;
     const s = known ?? (await this.status().catch(() => undefined));
-    if (!s?.complete || s.paused) return this.release();
+    const imported = s?.steps.find((x) => x.id === "distro")?.state === "ok";
+    if (!s || !imported || s.paused) return this.release();
     if (this.holding) return;
     this.holding = true;
     this.hold();
+    const waiting = s.steps.find((x) => x.action?.id === "start");
+    if (!waiting || this.busy) return;
+    await this.boot().catch(() => {});
+    this.emit({ type: "fleet_setup", step: waiting.id, state: "todo" });
   }
 
   private hold() {
