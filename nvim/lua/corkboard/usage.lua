@@ -685,7 +685,7 @@ end
 
 local function publish(root)
   if not require("corkboard.cards.cloud").enabled() or require("corkboard").window == "plan" or not board_list() then return end
-  if root ~= vim.uv.os_homedir() then
+  if not require("corkboard.util").same_path(root, vim.uv.os_homedir()) then
     local ok, text, id, name = pcall(M.report, root)
     if ok and text then send(id, name, text) end
   end

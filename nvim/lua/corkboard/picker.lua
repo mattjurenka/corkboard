@@ -103,7 +103,7 @@ function M.account_projects()
   if not ok then return { error = tostring(boards), dir = dir } end
   local recent = require("corkboard").recent_projects()
   local rank = {}
-  for i, dir in ipairs(recent) do rank[dir] = i end
+  for i, dir in ipairs(recent) do rank[util.path_id(dir)] = i end
   local out = {}
   for _, b in ipairs(boards) do
     local root, commit = nil_if_null(b.root), nil_if_null(b.commit)
@@ -141,32 +141,110 @@ function M.account_projects()
   end
   table.sort(out, function(a, b)
     if not a.remote ~= not b.remote then return a.remote ~= nil end
-    local ra, rb = a.path and rank[a.path] or math.huge, b.path and rank[b.path] or math.huge
+    local ra, rb = a.path and rank[util.path_id(a.path)] or math.huge, b.path and rank[util.path_id(b.path)] or math.huge
     if ra ~= rb then return ra < rb end
     return a.name:lower() < b.name:lower()
   end)
   return { projects = out, dir = dir }
 end
 
+-- The clones under way, by the project's key: { name, pct } (pct nil until
+-- git says), for the project's card ("cloning <name>… 40%") and to keep a
+-- second Enter from starting another.
+local clones = {}
+
+-- What a clone of the project (its board's key) is doing, or nil.
+function M.cloning(key) return key and clones[key] or nil end
+
+-- git's progress, as it writes it to a pipe with --progress: each stage's
+-- line ends in \r, "Receiving objects:  45% (9/20)". The last percentage in
+-- text, or nil. Receiving is most of it; resolving deltas takes the last
+-- tenth of the bar.
+function M.clone_percent(text)
+  local pct
+  for stage, n in text:gmatch("([%a ]-):%s+(%d+)%%") do
+    n = tonumber(n)
+    if stage:find("Receiving") then pct = math.floor(n * 0.9) elseif stage:find("Resolving") then pct = 90 + math.floor(n * 0.1) end
+  end
+  return pct
+end
+
 -- A project from account_projects(), cloned here first from its remote when
 -- this machine has none, beside the other projects. The clone is pinned to
 -- the board (util.lua's pinned_board), as the bridge pins one it clones: a
 -- board made in the portal has no first commit to be found by.
-function M.open_project(p)
+--
+-- The clone runs beside Neovim, not in it: open_project answers { cloning =
+-- true } at once, the project's card (corkboard.projects) says how far it is,
+-- and done(result) is called when it ends, with open_project's other answers.
+-- With no project open (util.no_project) it ends in the project opened here,
+-- as one already on this machine does: the board is shown, with its files.
+function M.open_project(p, done)
   local util = require("corkboard.util")
   local function pinned(path)
     if p.key and not util.pinned_board(path) then util.git({ "config", "corkboard.board", p.key }, path) end
     return go(path)
   end
   if p.path and vim.fn.isdirectory(p.path) == 1 then return pinned(p.path) end
+  if clones[p.key] then return { cloning = true } end
   if not p.remote then return { error = p.name .. " isn't on this machine and has no remote to clone" } end
   local root = nil_if_null(p.root)
   local name = root and vim.fs.basename(root) or repo_of(p.remote):match("([^/]+)$")
-  local dest = vim.fs.joinpath(vim.fn.expand(dev_dirs()[1]), name)
+  local dest = vim.fs.normalize(vim.fs.joinpath(vim.fn.expand(dev_dirs()[1]), name))
   if vim.uv.fs_stat(dest) then return { error = vim.fn.fnamemodify(dest, ":~") .. " is already there" } end
-  local ok, _, err = util.git({ "clone", forge_url(p.remote), dest })
-  if not ok then return { error = err } end
-  return pinned(dest)
+  local clone = { name = name }
+  local key = p.key
+  clones[key] = clone
+  local function changed()
+    require("corkboard.projects").changed()
+  end
+  -- git writes progress a line at a time with \r; the pieces it gives come anywhere in one.
+  local seen = ""
+  local function progress(_, data)
+    if not data then return end
+    seen = (seen .. data):sub(-200)
+    local pct = M.clone_percent(seen)
+    if pct and pct ~= clone.pct then
+      clone.pct = pct
+      vim.schedule(changed)
+    end
+  end
+  local ok, proc = pcall(vim.system, { "git", "clone", "--progress", forge_url(p.remote), dest }, {
+    text = true,
+    stderr = progress,
+    -- A password asked for would wait forever on a pipe nobody reads.
+    env = { GIT_TERMINAL_PROMPT = "0" },
+  }, function(res)
+    vim.schedule(function()
+      clones[key] = nil
+      local result
+      if res.code ~= 0 then
+        local lines = vim.split(res.stderr or "", "[\r\n]+", { trimempty = true })
+        result = { error = ("cloning %s failed: %s"):format(name, lines[#lines] or "git clone exited " .. res.code) }
+      else
+        local was_none = util.no_project()
+        result = pinned(dest)
+        result.cloned = dest
+        if was_none then
+          require("corkboard.board").show()
+        else
+          -- A project is open: the new one opens in a window of its own, which only the page's own click may make.
+          require("corkboard").toast("clone-" .. key, "info", ("cloned %s to %s; open it from Projects"):format(name, vim.fn.fnamemodify(dest, ":~")))
+        end
+      end
+      if result.error then require("corkboard").toast("clone-" .. key, "error", result.error) end
+      require("corkboard.projects").load()
+      if done then done(result) end
+    end)
+  end)
+  if not ok then
+    clones[key] = nil
+    return { error = "can't run git: " .. tostring(proc) }
+  end
+  changed()
+  -- The card is where it shows, so the page goes there.
+  if require("corkboard").attached() then require("corkboard.projects").show() end
+  return { cloning = true }
 end
 
 -- A project already on this machine, by its path (corkboard.projects).

@@ -39,7 +39,7 @@ end
 local function listed()
   local recent = require("corkboard").recent_projects()
   local rank = {}
-  for i, d in ipairs(recent) do rank[d] = i end
+  for i, d in ipairs(recent) do rank[util.path_id(d)] = i end
   local out, seen, err = {}, {}, nil
   local ok, got = pcall(require("corkboard.picker").account_projects)
   if ok and got then
@@ -47,14 +47,14 @@ local function listed()
     err = got.error
     for _, p in ipairs(got.projects or {}) do
       p.board = p.key
-      if p.path then seen[p.path] = true end
+      if p.path then seen[util.path_id(p.path)] = true end
       table.insert(out, p)
     end
   else
     err = tostring(got)
   end
   for _, d in ipairs(recent) do
-    if not seen[d] then
+    if not seen[util.path_id(d)] then
       local got_url, url = util.git({ "remote", "get-url", "origin" }, d)
       table.insert(out, {
         name = vim.fs.basename(d),
@@ -66,7 +66,7 @@ local function listed()
   end
   for _, p in ipairs(out) do
     p.root = nil_if_null(p.root)
-    p.recent = p.path and rank[p.path] ~= nil or nil
+    p.recent = p.path and rank[util.path_id(p.path)] ~= nil or nil
   end
   return out, err
 end
@@ -76,9 +76,12 @@ local function state()
   local here = not util.no_project() and util.project_root(vim.fn.getcwd(-1, -1)) or nil
   local list = {}
   for _, p in ipairs(projects or {}) do
+    local clone = require("corkboard.picker").cloning(p.board)
     table.insert(list, {
       id = id_of(p), name = p.name, path = p.path, where = p.where, remote = p.remote, board = p.board,
-      recent = p.recent, current = (here and p.path == here) or nil,
+      recent = p.recent, current = (here and util.same_path(p.path, here)) or nil,
+      -- A clone under way: what it's of, and how far (0 until git says).
+      cloning = clone and { name = clone.name, pct = clone.pct or 0 } or nil,
     })
   end
   return {
@@ -99,9 +102,10 @@ local function render_text()
   for _, p in ipairs(s.projects) do
     table.insert(lines, "  " .. p.name .. (p.current and "  ● open here" or ""))
     map[#lines] = p.id
-    table.insert(lines, "    " .. (p.where or "not on this machine"))
+    local cloning = p.cloning
+    table.insert(lines, "    " .. (cloning and ("cloning %s… %d%%"):format(cloning.name, cloning.pct) or p.where or "not on this machine"))
     if p.remote then table.insert(lines, "    " .. p.remote) end
-    table.insert(lines, "    <CR> open" .. (p.recent and " · x forget" or ""))
+    if not cloning then table.insert(lines, "    <CR> open" .. (p.recent and " · x forget" or "")) end
     table.insert(lines, "")
   end
   pinned.set_lines(buf, lines)
@@ -129,17 +133,23 @@ function M.select(id, win)
   redraw()
 end
 
+-- Whether p's clone is under way (picker.lua's open_project).
+function M.cloning(p) return require("corkboard.picker").cloning(p.board) ~= nil end
+
 -- On the page, which opens it (a window of its own first, while a project
 -- is open here, so the popup blocker lets it through); in a bare Neovim,
 -- here or as Open project does.
 function M.open(id)
   local p = find(id or selected)
   if not p then return end
+  -- Its clone is under way: keys on its card wait for it.
+  if M.cloning(p) then return end
   local ui = require("corkboard")
   if ui.attached() then return ui.notify("corkboard.project_open", { project = p, here = not util.no_project() }) end
   local picker = require("corkboard.picker")
   local r = p.board and picker.open_project(p) or picker.open_path(p.path)
   if r.error then return vim.notify("corkboard: " .. r.error, vim.log.levels.ERROR) end
+  if r.cloning then return vim.notify("corkboard: cloning " .. p.name .. "…") end
   if r.path then ui.notify("corkboard.open", { cwd = r.path }) end
 end
 
@@ -156,7 +166,7 @@ end
 
 function M.forget(id)
   local p = find(id or selected)
-  if not (p and p.recent) then return end
+  if not (p and p.recent) or M.cloning(p) then return end
   require("corkboard").forget_project(p.path)
   M.load()
 end

@@ -48,15 +48,16 @@ end
 -- subdirectory or worktree is remembered as its repository.
 local function remember_project()
   local cwd = vim.fn.getcwd(-1, -1)
-  if cwd == vim.uv.os_homedir() then return end
-  local root = require("corkboard.util").project_root(cwd)
+  local util = require("corkboard.util")
+  if util.same_path(cwd, vim.uv.os_homedir()) then return end
+  local root = vim.fs.normalize(util.project_root(cwd))
   vim.fn.mkdir(vim.fs.dirname(last_project_file), "p")
-  require("corkboard.util").write_later(last_project_file, root .. "\n")
+  util.write_later(last_project_file, root .. "\n")
   local projects = { root }
   for _, dir in ipairs(M.recent_projects()) do
-    if dir ~= root and #projects < max_projects then table.insert(projects, dir) end
+    if not util.same_path(dir, root) and #projects < max_projects then table.insert(projects, dir) end
   end
-  require("corkboard.util").write_later(projects_file, table.concat(projects, "\n") .. "\n")
+  util.write_later(projects_file, table.concat(projects, "\n") .. "\n")
 end
 
 -- The statusline's dimmed folder, in Comment's colour, and a Claude Code

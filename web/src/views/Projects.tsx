@@ -23,12 +23,15 @@ type Project = {
   board?: string;
   recent?: boolean;
   current?: boolean;
+  // Its clone is under way, and how far (picker.lua's open_project).
+  cloning?: { name: string; pct: number };
 };
 type ProjectsState = { projects: Project[]; selected?: string; problem?: string; dir: string; none?: boolean; loading?: boolean };
 
 // A project of the listing opened, as Open project opens one: the account's
 // through its clone (cloned first when there's none here), the rest by path.
 export async function openListed(nvim: Nvim, p: Project, here: boolean) {
+  if (p.cloning) return;
   if (p.path && store.get().windows.includes(p.path)) return nvim.notify("corkboard.window", p.path);
   const code = p.board ? "return require('corkboard.picker').open_project(...)" : "return require('corkboard.picker').open_path(...)";
   const err = await openProject(nvim, code, p.board ? { ...p, key: p.board } : p.path, here);
@@ -116,7 +119,7 @@ function ProjectCard({
       data-nav={p.id}
       data-selected={on || undefined}
       onClick={() => onPick(p.id)}
-      onDoubleClick={() => !p.current && onOpen(p)}
+      onDoubleClick={() => !p.current && !p.cloning && onOpen(p)}
       className={cn("flex min-w-0 cursor-pointer flex-col border px-ch pb-half", on && "border-primary")}
     >
       <h3 className="-mt-half flex justify-between gap-ch">
@@ -125,17 +128,25 @@ function ProjectCard({
         {windowed && <span className="flex-none bg-background px-half text-muted-foreground">○ open</span>}
       </h3>
       <dl className="mt-half grid grid-cols-[8ch_1fr] gap-x-ch">
-        <Field label="where">{p.where ?? <span className="text-muted-foreground">not on this machine</span>}</Field>
+        <Field label="where">
+          {p.cloning ? (
+            <span className="text-working">
+              cloning {p.cloning.name}… {p.cloning.pct}%
+            </span>
+          ) : (
+            (p.where ?? <span className="text-muted-foreground">not on this machine</span>)
+          )}
+        </Field>
         {p.remote && <Field label="remote">{short(p.remote)}</Field>}
         <Field label="board">{p.board ?? <span className="text-muted-foreground">on this machine</span>}</Field>
       </dl>
       <p className="mt-half flex flex-wrap gap-x-2ch border-t pt-half">
-        {!p.current && (
+        {!p.current && !p.cloning && (
           <Button k="⏎" lit={on} onClick={() => onOpen(p)}>
             open
           </Button>
         )}
-        {p.recent && !p.current && (
+        {p.recent && !p.current && !p.cloning && (
           <Button k="x" lit={on} onClick={() => onForget(p.id)}>
             forget
           </Button>

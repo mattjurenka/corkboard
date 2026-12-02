@@ -93,6 +93,20 @@ function M.path_key(path)
   return (path:gsub("^/", ""):gsub("/", "-"))
 end
 
+-- A path as one thing to compare: slashes forward (git's are, the OS's
+-- aren't), none trailing, ~ expanded, and on Windows its case dropped, as the
+-- filesystem does. win: the OS's rules for them, by default this one's.
+function M.path_id(path, win)
+  if win == nil then win = windows end
+  local id = vim.fs.normalize(path, { win = win })
+  return win and id:lower() or id
+end
+
+-- Whether a and b are the same place, however each was written.
+function M.same_path(a, b, win)
+  return a ~= nil and b ~= nil and M.path_id(a, win) == M.path_id(b, win)
+end
+
 -- Whether path is inside dir. On Windows either may have either separator
 -- (git's are /, the OS's \), so both are made /.
 function M.is_under(path, dir_)
@@ -129,7 +143,7 @@ end
 -- before one is (the day plan's window has none to want). The board, Claude
 -- Code and terminals wait for one (corkboard.projects).
 function M.no_project()
-  return require("corkboard").window ~= "plan" and vim.fn.getcwd(-1, -1) == vim.uv.os_homedir()
+  return require("corkboard").window ~= "plan" and M.same_path(vim.fn.getcwd(-1, -1), vim.uv.os_homedir())
 end
 
 -- The project dir is in: its repository's main checkout, so a subdirectory
@@ -140,7 +154,7 @@ function M.project_root(dir)
   dir = dir or vim.fn.getcwd()
   if not roots[dir] then
     local root = M.repo_root(dir)
-    roots[dir] = (root and root ~= vim.uv.os_homedir()) and root or dir
+    roots[dir] = (root and not M.same_path(root, vim.uv.os_homedir())) and root or dir
   end
   return roots[dir]
 end
