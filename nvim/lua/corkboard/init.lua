@@ -673,7 +673,7 @@ local function plugin_version()
   if version then return version end
   version = "?"
   local root = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))))
-  vim.system({ "git", "-C", root, "describe", "--always", "--dirty" }, { text = true }, function(r)
+  vim.system({ "git", "-C", root, "describe", "--tags", "--always", "--dirty" }, { text = true }, function(r)
     local v = r.code == 0 and vim.trim(r.stdout) or nil
     if not v then
       local f = io.open(root .. "/rev")

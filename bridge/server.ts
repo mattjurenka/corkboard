@@ -62,7 +62,7 @@ const REPO = fileURLToPath(new URL("..", import.meta.url));
 // into the resources. Neovim shows it in its status line
 // (CORKBOARD_BRIDGE_VERSION).
 const BRIDGE_VERSION = (() => {
-  const git = !COMPILED && Bun.spawnSync(["git", "-C", import.meta.dir, "describe", "--always", "--dirty"], { stderr: "ignore" });
+  const git = !COMPILED && Bun.spawnSync(["git", "-C", import.meta.dir, "describe", "--tags", "--always", "--dirty"], { stderr: "ignore" });
   if (git && git.success) return git.stdout.toString().trim();
   for (const file of [join(import.meta.dir, "rev"), join(RESOURCES, "rev")]) {
     try {

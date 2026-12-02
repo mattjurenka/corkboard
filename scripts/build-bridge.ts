@@ -79,8 +79,11 @@ function run(cmd: string[], cwd = ROOT) {
   if (!proc.success) throw new Error(`${cmd.join(" ")}: exit ${proc.exitCode}`);
 }
 
+// --tags: a tag push's checkout (actions/checkout) fetches the tag as a
+// lightweight one, which plain describe passes over for the release before,
+// so rc12's app said v0.1.0-rc11-31-g051507e.
 const rev = (() => {
-  const git = Bun.spawnSync(["git", "-C", ROOT, "describe", "--always", "--dirty"], { stderr: "ignore" });
+  const git = Bun.spawnSync(["git", "-C", ROOT, "describe", "--tags", "--always", "--dirty"], { stderr: "ignore" });
   return git.success ? git.stdout.toString().trim() : "?";
 })();
 const version = JSON.parse(readFileSync(join(ROOT, "app", "package.json"), "utf8")).version as string;
