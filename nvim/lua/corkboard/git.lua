@@ -87,6 +87,10 @@ local function render_text()
   table.insert(lines, "Forge")
   local f = s.forge
   if f and f.error then table.insert(lines, "  " .. f.error) end
+  if f and f.setup then
+    table.insert(lines, "  [ open Settings: devices ]")
+    map[#lines] = "forge.setup"
+  end
   if f and f.version then table.insert(lines, ("  Forgejo %s  %s  %dms"):format(f.version, f.user, f.ms)) end
   if s.devices then
     table.insert(lines, "  pages via relay  " .. (s.devices.forge and "on" or "off"))
@@ -324,7 +328,10 @@ local function load_forge(done)
   cloud().call_async("git_forge", function(err, f)
     vim.schedule(function()
       if err then
-        s.forge = { error = tostring(err), repos = (s.forge or {}).repos }
+        local said = tostring(err)
+        -- No forge on this PC (prs.ts's FORGELESS_SAID): said plainly, with
+        -- the Settings, where another device can be made the leader that has one.
+        s.forge = { error = said, repos = (s.forge or {}).repos, setup = said:find("Git isn't set up", 1, true) ~= nil or nil }
         s.prs = {}
       else
         s.forge = f
@@ -775,6 +782,10 @@ function M.action(name, key)
     if name == "up" then up() end
     if name == "leave" then leave() end
     if name == "to" then to(key) end
+    return
+  end
+  if (key or selected) == "forge.setup" then
+    if name == "go" then require("corkboard.settings").open() end
     return
   end
   local kind, it = item(key or selected)

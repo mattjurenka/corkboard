@@ -41,7 +41,7 @@ type Pr = {
   owner?: string;
 };
 type Repo = { key: string; name: string; default: string; prs: number; ci?: { status: string; title: string; branch: string; ago: string } };
-type Forge = { error?: string; version?: string; user?: string; ms?: number; leader?: string; web?: boolean; repos?: Repo[] };
+type Forge = { error?: string; setup?: boolean; version?: string; user?: string; ms?: number; leader?: string; web?: boolean; repos?: Repo[] };
 type Entry = { key: string; name: string; dir: boolean; status?: string };
 type Browse = { title: string; ref: string; path: string; file?: string; entries: Entry[]; loading?: boolean; error?: string };
 type GitState = { selected?: string; loading: boolean; worktrees: Worktree[]; prs: Pr[]; forge?: Forge; browse?: Browse | null };
@@ -123,6 +123,15 @@ export function Git({ state, win, focused, nvim }: ViewProps<GitState>) {
 
       <Box title="Repositories" aside={f?.version && `Forgejo ${f.version}`}>
         {f?.error && <p className="px-ch whitespace-pre-wrap text-destructive">{f.error}</p>}
+        {f?.setup &&
+          row(
+            "forge.setup",
+            "grid-cols-[2ch_1fr]",
+            <>
+              <span className="text-review">◇</span>
+              <span>Open Settings: a device that has git can be made the leader there</span>
+            </>,
+          )}
         {(f?.repos ?? []).map((r) => {
           const [mark, color] = (r.ci && own(CHECK, r.ci.status)) || [" ", ""];
           return row(

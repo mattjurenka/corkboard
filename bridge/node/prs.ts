@@ -67,10 +67,18 @@ function number(a: any): number {
   return n;
 }
 
+// What a 503 with no forge behind it says, and how it's told.
+export const FORGELESS = /no forge|isn't set up on/i;
+export const FORGELESS_SAID = "Git isn't set up on this PC yet";
+
 async function api<T = any>(c: PrCall, path: string, init: RequestInit = {}): Promise<T> {
   const res = await c.forge(`/api/v1${path}`, { ...init, headers: { accept: "application/json", ...(init.body !== undefined && { "content-type": "application/json" }), ...init.headers } });
   const text = await res.text();
   if (!res.ok) {
+    // This account's node or the relay saying there's no Forgejo behind it
+    // (a PC with none: Windows ships no forge), in whichever words and
+    // wrapping; git.lua offers the way on.
+    if (res.status === 503 && FORGELESS.test(text)) throw new Error(FORGELESS_SAID);
     let message = text;
     try {
       const body = JSON.parse(text);

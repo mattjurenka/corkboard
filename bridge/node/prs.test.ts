@@ -163,7 +163,12 @@ describe("PR tools", () => {
 describe("the forge's errors", () => {
   it("says the node's own words as they are, and Forgejo's with its status", async () => {
     const said = (status: number, body: unknown) => overview({ forge: async () => Response.json(body, { status }), me: "user" }).catch((e: Error) => e.message);
-    expect(await said(503, { error: "git isn't set up on pc yet" })).toBe("git isn't set up on pc yet");
+    expect(await said(503, { error: "git isn't set up on pc yet" })).toBe("Git isn't set up on this PC yet");
+    expect(await said(503, { error: "the account has no forge yet" })).toBe("Git isn't set up on this PC yet");
+    // Wrapped, or not JSON at all.
+    expect(await said(503, { message: '{"error":"the account has no forge yet"}' })).toBe("Git isn't set up on this PC yet");
+    // Any other 503 is still the forge's own.
+    expect(await said(503, { error: "this node isn't signed in to its account" })).toBe("this node isn't signed in to its account");
     expect(await said(404, { message: "not found" })).toBe("the forge answered 404: not found");
   });
 });
