@@ -15,7 +15,12 @@
 // run anywhere on the machine reaches the forge with nothing to type, and
 // from GIT_CONFIG_* in what the bridge starts, for a machine whose git config
 // can't be written. The token is the forge's alone (server.ts's FORGE_TOKEN),
-// not the page's.
+// not the page's, made anew at each start, which is why the file is written
+// again. It is on disk because git outside the bridge (the user's terminal)
+// has no other way to it; a credential helper would have to read it from
+// somewhere too. The file is the user's alone: 0600 here, and on Windows
+// under %LOCALAPPDATA%, which only the user (and the machine's
+// administrators) can read, like the account's key beside it.
 //
 // Before this, a remote was the loopback address itself, with the port of
 // whichever bridge made it (the installed one's, the dev one's, the app's
@@ -35,7 +40,7 @@
 // started has it, and each takes it back when the one that has it is gone
 // (keep).
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { ToForge } from "./node/git";
@@ -108,9 +113,12 @@ function outside(home?: string): Record<string, string | undefined> {
   return env;
 }
 
+// Through a new file each time, so one there before with looser
+// permissions (a crashed start's) can't lend them.
 function write(o: GitConfig) {
   mkdirSync(dirname(o.file), { recursive: true });
   const tmp = `${o.file}.${process.pid}`;
+  rmSync(tmp, { force: true });
   writeFileSync(tmp, configText(o), { mode: 0o600 });
   renameSync(tmp, o.file);
 }

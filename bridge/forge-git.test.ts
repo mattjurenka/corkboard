@@ -3,7 +3,7 @@
 // (nvim/forge-server.ts) with the two things the bridge's /forge/ adds in
 // front of it: a token git has to give, and the little of the API adopt asks.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FOLLOWS, FORGE, adopt, canonical, canonicalize, configText, follow, forgeRepo, forgeUrl, githubRepo, install, keep, offer } from "./forge-git";
@@ -171,6 +171,17 @@ describe("a forge remote, however it's written", () => {
 });
 
 describe("install", () => {
+  test("keeps the token's file the user's alone, whatever was there before", async () => {
+    mkdirSync(state, { recursive: true });
+    for (const f of ["gitconfig", `gitconfig.${process.pid}`]) {
+      writeFileSync(join(state, f), "old\n");
+      chmodSync(join(state, f), 0o666);
+    }
+    await install({ ...forgeGit(), global: false });
+    expect(statSync(join(state, "gitconfig")).mode & 0o777).toBe(0o600);
+    expect(readFileSync(join(state, "gitconfig"), "utf8")).toContain(`x-corkboard-token: ${TOKEN}`);
+  });
+
   test("left alone when asked: the file and the bridge's own env, and no git config of the user's", async () => {
     const got = await install({ ...forgeGit(), global: false });
     expect(got.global).toBe(false);
