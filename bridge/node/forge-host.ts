@@ -89,7 +89,8 @@ export function wslHost(o: { distro: string; user: string; root?: string; spawn?
   const root = o.root ?? wslRoot(o.distro);
   const spawn = o.spawn ?? bunSpawn;
   const inner = (p: string) => {
-    if (!p.startsWith(root)) throw new Error(`${p} isn't in the ${o.distro} distro`);
+    // root itself, or under it: \\wsl.localhost\fleet2 isn't in fleet.
+    if (p !== root && !(p.startsWith(root) && "\\/".includes(p[root.length]))) throw new Error(`${p} isn't in the ${o.distro} distro`);
     return p.slice(root.length).replaceAll("\\", "/") || "/";
   };
   const argv = (a: string[], x: Opts = {}) => wslArgv(o.distro, o.user, a, { cwd: x.cwd && inner(x.cwd), env: x.env });
@@ -98,7 +99,9 @@ export function wslHost(o: { distro: string; user: string; root?: string; spawn?
     inner,
     run: (a, x) => ran(spawn(argv(a, x), { env: process.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" })),
     // Stopped by ending its stdin, so it gets a SIGTERM to shut down on;
-    // wsl.exe killed only for a SIGKILL.
+    // wsl.exe killed only for a SIGKILL. That leaves forgejo running in the
+    // distro, on the port, until it ends, so the next start's bind fails and
+    // is tried again; likewise a bridge restarted (exit 75) before it's gone.
     serve(a, x) {
       const p = spawn(argv(["bash", "-c", UNTIL_STDIN_ENDS, "forgejo", ...a], x), { env: process.env, stdin: "pipe", stdout: "inherit", stderr: "inherit" });
       return { pid: p.pid, exited: p.exited, kill: (signal) => (signal === "SIGKILL" ? p.kill(signal) : (p.stdin as { end(): void }).end()) };

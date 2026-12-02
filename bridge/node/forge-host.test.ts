@@ -50,6 +50,8 @@ describe("wslHost", () => {
     expect(host.inner(unc + "\\home\\nixos\\forge")).toBe("/home/nixos/forge");
     expect(host.inner(unc + "/home/nixos/forge")).toBe("/home/nixos/forge");
     expect(() => host.inner("C:\\Users\\m\\forge")).toThrow("isn't in the fleet distro");
+    expect(() => host.inner(unc + "2\\home\\nixos\\forge")).toThrow("isn't in the fleet distro");
+    expect(host.inner(unc)).toBe("/");
   });
 
   it("runs as the distro's user, with only the environment given", () => {
