@@ -521,13 +521,18 @@ directly, with no node. The rest of the app goes on talking to the plaintext API
   `ScanContract`, or takes its code typed, and runs `approve` with the box key from the QR held
   against the device that joins; then the six digits and the new device's name, yes or no.
   `E2eeFlowsTest` approves by QR and refuses a device that isn't the one scanned.
+- **Recovering and revoking** (2026-12-02): unpaired, "recover" takes the 24 words and certifies a
+  new device with the phrase's root, as `e2ee recover` does. Paired, a devices panel lists what
+  the desktop's Settings does (this phone, then `GET /e2ee/nodes`'s known devices less the
+  revoked); another picked can be revoked at the relay. Only devices that have been nodes are
+  listed, since the relay keeps no other list: another phone doesn't show.
 
 Still to do:
 
 - Run against a real relay or phone: the library is checked against lib/e2ee's vectors, and lib
   against the Worker under miniflare, but the phone has never talked to the Worker.
-- Recovering from the phrase, revoking, naming devices, sharing and rotating from the phone: the
-  library has them, the screens don't.
+- Renaming this phone (a new cert), sharing, and rotating after a revoke from the phone: the
+  library has sharing and rotation, the screens don't.
 
 ## Open questions
 
