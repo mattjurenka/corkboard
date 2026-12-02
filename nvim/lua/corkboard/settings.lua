@@ -74,7 +74,7 @@ end
 -- One of corkboard.features, put in force as it changes.
 local function feature(name)
   return {
-    get = function() return vim.g["corkboard_" .. name] == true end,
+    get = function() return require("corkboard.features").on(name) end,
     set = function(v)
       vim.g["corkboard_" .. name] = v
       require("corkboard.features").changed()
@@ -206,7 +206,7 @@ M.SCHEMA = {
   {
     section = "Features",
     items = {
-      vim.tbl_extend("error", { key = "fleet", label = "Fleet", type = "bool", default = false }, feature("fleet")),
+      vim.tbl_extend("error", { key = "fleet", label = "Fleet", type = "bool", default = require("corkboard.features").default("fleet") }, feature("fleet")),
       vim.tbl_extend("error", { key = "assistant", label = "Day plan and meetings", type = "bool", default = false }, feature("assistant")),
     },
   },

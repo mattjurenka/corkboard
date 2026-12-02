@@ -1,5 +1,6 @@
 -- Which of corkboard's parts are on (Settings > Features), both off unless
--- turned on, so a new install is the board and brains:
+-- turned on, so a new install is the board and brains; fleet is on by
+-- default on Windows, whose Fleet tab is where this PC is set up for it:
 --
 --   fleet       agents spawned onto other machines: the Fleet tab (last of
 --               the pinned ones), holds, and a brain's account and credentials
@@ -10,7 +11,14 @@
 
 local M = {}
 
-function M.on(name) return vim.g["corkboard_" .. name] == true end
+-- What a part is with nothing set.
+function M.default(name) return name == "fleet" and vim.fn.has("win32") == 1 end
+
+function M.on(name)
+  local v = vim.g["corkboard_" .. name]
+  if v == nil then return M.default(name) end
+  return v == true
+end
 
 function M.push()
   require("corkboard").notify("corkboard.features", { fleet = M.on("fleet"), assistant = M.on("assistant") })
