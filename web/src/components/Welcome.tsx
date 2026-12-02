@@ -5,10 +5,16 @@
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
-type Join = { code?: string; sas?: string; accepted?: boolean; account?: string; error?: string } | null;
+type Join = { code?: string; expires?: number; sas?: string; accepted?: boolean; account?: string; error?: string } | null;
 export type AccountCall = (path: string, body?: unknown) => Promise<{ error?: string; account?: string; phrase?: string; join?: Join }>;
 
 type Step = { at: "choose" } | { at: "phrase"; words: string[] } | { at: "join"; join: Join } | { at: "recover" };
+
+// The time left on a code, m:ss.
+export const left = (expires: number, now: number) => {
+  const s = Math.max(0, Math.ceil((expires - now) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 
 const CHOICES = [
   ["create", "make a new account"],
@@ -23,6 +29,7 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
   const [phrase, setPhrase] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const box = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   // Bumped by back: an answer that comes after it is for a step left.
@@ -41,6 +48,7 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
     if (!joining) return;
     const at = turn.current;
     const t = setInterval(async () => {
+      setNow(Date.now());
       const asked = answered.current;
       const r = await call("/account").catch(() => undefined);
       if (!r || at !== turn.current || asked !== answered.current) return;
@@ -73,6 +81,10 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
     setStep({ at: "join", join: null });
     const r = await go("/account/join");
     if (r.join) setStep({ at: "join", join: r.join });
+  };
+  const again = () => {
+    turn.current++;
+    void choose(CHOICES.findIndex(([what]) => what === "join"));
   };
   const back = () => {
     if (step.at === "join") void call("/account/join/cancel").catch(() => {});
@@ -120,7 +132,8 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
       else if (k === "n") void answer(false);
       else if (k === "Escape") back();
       else return;
-    } else if ((k === "Escape" && !stay) || (join?.error && k === "Enter")) back();
+    } else if (join?.error && k === "Enter") again();
+    else if (k === "Escape" && !stay) back();
     else return;
     e.preventDefault();
   };
@@ -201,10 +214,14 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
             <p className="mt-row">Pair a device</p>
             <p className="mt-half text-center text-large font-bold tracking-[0.3ch] text-primary">{`${join.sas!.slice(0, 3)} ${join.sas!.slice(3)}`}</p>
           </>
-        ) : join?.code ? (
+        ) : join?.code && !join.error ? (
           <>
             <p className="mt-row">Pair a device</p>
             <p className="mt-half text-center text-large font-bold tracking-[0.3ch] text-primary">{join.code}</p>
+            <p className="mt-half">
+              on a device in the account: <span className="text-primary">ctrl+shift+p</span> Pair a device, and type this code
+            </p>
+            <p className="text-muted-foreground">{stay ? "joining…" : `waiting for it${join.expires ? ` · ${left(join.expires, now)}` : ""}`}</p>
           </>
         ) : !join?.error ? (
           <p className="mt-row text-muted-foreground">…</p>
@@ -227,6 +244,11 @@ export function Welcome({ call, done, resume }: { call: AccountCall; done: () =>
               {hint("esc", "back", back)}
               {hint("n", "no", () => void answer(false))}
               {hint("⏎", "they match", () => void answer(true), true)}
+            </>
+          ) : join?.error ? (
+            <>
+              {hint("esc", "back", back)}
+              {hint("⏎", "new code", again, true)}
             </>
           ) : stay ? null : (
             hint("esc", "back", back)

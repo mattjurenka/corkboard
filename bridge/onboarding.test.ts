@@ -109,6 +109,7 @@ describe("the first start", () => {
     const m = await machine();
     const { join: shown } = await m.call("/account/join");
     expect(shown.code).toMatch(/^[0-9A-Z]{5}-[0-9A-Z]{5}$/);
+    expect(shown.expires).toBeGreaterThan(Date.now());
     let seen = "";
     const approved = approve(a.relay, a.root, shown.code, { confirm: async (sas) => ((seen = sas), true) });
     const sas = await until(async () => (await m.call("/account")).join?.sas as string | undefined);

@@ -117,17 +117,18 @@ async function poll<T>(get: () => Promise<T | undefined>, w: Wait, expires: numb
   }
 }
 
-// The new device's half. show: the code to type (and the QR); confirm: the
-// person says the six digits match what the other device shows.
+// The new device's half. show: the code to type (and the QR), and when the
+// relay lets it go (ms); confirm: the person says the six digits match what
+// the other device shows.
 export async function pairNew(
   relay: PairTransport,
   device: Device,
   name: string,
-  ui: { show(code: string, qr: string): void; confirm(sas: string): Promise<boolean> },
+  ui: { show(code: string, qr: string, expires: number): void; confirm(sas: string): Promise<boolean> },
   w: Wait = {},
 ): Promise<{ root: Uint8Array; cert: Signed<DeviceCert> }> {
   const { code, secret, expires } = await relay.create();
-  ui.show(code, qrPayload(code, device));
+  ui.show(code, qrPayload(code, device), expires);
   try {
     const commit = await poll(async () => (await relay.view(code, secret)).commit, w, expires);
     const join = { box: b64url(device.box.public), device: device.id, name };
