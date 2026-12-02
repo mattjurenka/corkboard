@@ -231,7 +231,9 @@ describe("joinError", () => {
   it("says the relay's end of a code, and the wait's, as one thing", async () => {
     const { joinError, EXPIRED } = await import("./onboarding");
     expect(joinError("POST /e2ee/pair/ABCDE-FGHIJ: no such pairing (or it has ended)")).toBe(EXPIRED);
-    expect(joinError("timed out waiting for the other device")).toBe(EXPIRED);
+    expect(joinError("pairing timed out")).toBe(EXPIRED);
+    // A relay that can't be reached isn't a code that ended.
+    expect(joinError("connect ETIMEDOUT relay: request timed out")).toBe("connect ETIMEDOUT relay: request timed out");
     expect(joinError("the codes didn't match")).toBe("the codes didn't match");
     expect(EXPIRED).toBe("that code expired");
   });

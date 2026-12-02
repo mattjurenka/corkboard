@@ -85,7 +85,22 @@ describe("open_project", () => {
       return { finished = finished, after = picker.cloning("k3") == nil }`,
       { remote: box.dir + "/nothing.git" },
     );
+    // git's own reason, not the "git clone exited 128" fallback.
     expect(got.finished.error).toMatch(/^cloning nothing failed: /);
+    expect(got.finished.error).not.toMatch(/git clone exited/);
+    expect(got.finished.error).toMatch(/does not exist|not found|does not appear/i);
     expect(got.after).toBe(true);
+  });
+
+  test("a project with no key isn't cloned, rather than erroring on a nil table key", () => {
+    const got = box.lua(
+      String.raw`
+      local picker = require("corkboard.picker")
+      local ok, r = pcall(picker.open_project, { name = "nokey", remote = input.remote }, function() end)
+      return { ok = ok, r = r }`,
+      { remote: box.origin },
+    );
+    expect(got.ok).toBe(true);
+    expect(got.r.error).toMatch(/no board key/);
   });
 });

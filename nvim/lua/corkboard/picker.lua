@@ -186,6 +186,7 @@ function M.open_project(p, done)
     return go(path)
   end
   if p.path and vim.fn.isdirectory(p.path) == 1 then return pinned(p.path) end
+  if not p.key then return { error = p.name .. " has no board key to clone under" } end
   if clones[p.key] then return { cloning = true } end
   if not p.remote then return { error = p.name .. " isn't on this machine and has no remote to clone" } end
   local root = nil_if_null(p.root)
@@ -200,8 +201,12 @@ function M.open_project(p, done)
   end
   -- git writes progress a line at a time with \r; the pieces it gives come anywhere in one.
   local seen = ""
+  -- vim.system leaves res.stderr nil when stderr is a function, so the text
+  -- git fails with ("fatal: repository ... not found") is kept here.
+  local errtext = ""
   local function progress(_, data)
     if not data then return end
+    errtext = (errtext .. data):sub(-4000)
     seen = (seen .. data):sub(-200)
     local pct = M.clone_percent(seen)
     if pct and pct ~= clone.pct then
@@ -219,7 +224,7 @@ function M.open_project(p, done)
       clones[key] = nil
       local result
       if res.code ~= 0 then
-        local lines = vim.split(res.stderr or "", "[\r\n]+", { trimempty = true })
+        local lines = vim.split(errtext, "[\r\n]+", { trimempty = true })
         result = { error = ("cloning %s failed: %s"):format(name, lines[#lines] or "git clone exited " .. res.code) }
       else
         local was_none = util.no_project()

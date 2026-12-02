@@ -84,11 +84,11 @@ async function start(ready: () => Promise<void>) {
 }
 
 // The code's end, as the page is told it (Welcome.tsx takes this for a new
-// code of its own): a wait that ran out, or the relay's "no such pairing
+// code of its own): the pairing's wait that ran out (not any "timed out", a relay that can't be reached among them), or the relay's "no such pairing
 // (or it has ended)" for a code it no longer has.
 export const EXPIRED = "that code expired";
 export function joinError(message: string): string {
-  return /timed out|no such pairing|has ended|expired/i.test(message) ? EXPIRED : message;
+  return /pairing timed out|no such pairing|has ended|expired/i.test(message) ? EXPIRED : message;
 }
 
 function startJoin(ready: () => Promise<void>): Join {
