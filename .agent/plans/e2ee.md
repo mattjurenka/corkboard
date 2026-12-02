@@ -493,8 +493,8 @@ The phone is a device of its own: it pairs, keeps the root, and reads and writes
 directly, with no node. The rest of the app goes on talking to the plaintext API.
 
 - **`app.corkboard.e2ee`** (android/app/src/main/java/app/corkboard/e2ee/) is lib/e2ee in Kotlin, on
-  libsodium through lazysodium-android 5.1 (5.2 is built for Java 21, which the JVM tests don't
-  have): `Wire.kt` has every signed layout, the JSON types and the limits, and is where the
+  libsodium through lazysodium-android 5.2, whose .so has 16 KB pages (the JVM tests use
+  lazysodium-java 5.1, as 5.2 is built for Java 21): `Wire.kt` has every signed layout, the JSON types and the limits, and is where the
   newer wire changes if it shifts; `Crypto.kt` the primitives (HKDF and SHA-256 are the JDK's);
   `Keys.kt` keys, certs, records, blobs, sealed boxes and the phrase (the BIP39 list is
   `assets/bip39-english.txt`); `Pairing.kt`, `Merge.kt` (JS's key order and all, so `cards()` is
@@ -516,14 +516,18 @@ directly, with no node. The rest of the app goes on talking to the plaintext API
   written to the index once it has cards), a board's cards by status, a card's title and status
   to change and its log to add to, and what's shared with this account (brains open to their
   notes and entries; a shared board as a board, read-only unless the grant says write).
+- **Approving a computer** (2026-12-02): once paired, the encrypted screen scans a computer's
+  pairing QR (`corkboard-pair:1:<code>:<box>`, the join screen's) with zxing-android-embedded's
+  `ScanContract`, or takes its code typed, and runs `approve` with the box key from the QR held
+  against the device that joins; then the six digits and the new device's name, yes or no.
+  `E2eeFlowsTest` approves by QR and refuses a device that isn't the one scanned.
 
 Still to do:
 
 - Run against a real relay or phone: the library is checked against lib/e2ee's vectors, and lib
   against the Worker under miniflare, but the phone has never talked to the Worker.
-- lazysodium-android 5.1's libsodium is 4 KB-aligned, so it won't load on a 16 KB-page phone.
-- Recovering from the phrase, approving another device, revoking, sharing and rotating from the
-  phone: the library has them, the screens don't. No QR yet.
+- Recovering from the phrase, revoking, naming devices, sharing and rotating from the phone: the
+  library has them, the screens don't.
 
 ## Open questions
 
