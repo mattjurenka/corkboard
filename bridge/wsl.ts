@@ -1049,9 +1049,11 @@ export function appVersion(resources: string): string {
 
 export type MachineDeps = Pick<Deps, "account" | "seen" | "sign" | "publish">;
 
+// Where the distro and its download are, under %LOCALAPPDATA%.
+export const wslDir = () => join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "corkboard", "wsl");
+
 // The setup on this machine, with what only the bridge knows given.
 export function machineSetup(state: string, resources: string, m: MachineDeps): Setup {
-  const local = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
   return new Setup({
     platform: process.platform,
     arch: process.arch,
@@ -1060,8 +1062,8 @@ export function machineSetup(state: string, resources: string, m: MachineDeps): 
     fetch,
     stateFile: join(state, "fleet-setup.json"),
     wslconfig: join(process.env.USERPROFILE || homedir(), ".wslconfig"),
-    installDir: join(local, "corkboard", "wsl", DISTRO),
-    downloadDir: join(local, "corkboard", "wsl"),
+    installDir: join(wslDir(), DISTRO),
+    downloadDir: wslDir(),
     // electron-builder's NSIS install puts it in resources/, beside the bridge's directory.
     elevate: process.env.CORKBOARD_ELEVATE || join(dirname(process.execPath), "..", "elevate.exe"),
     windowsBuild: () => Number(release().split(".")[2] ?? 0),

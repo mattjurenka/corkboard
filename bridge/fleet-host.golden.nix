@@ -24,7 +24,8 @@
           wsl.defaultUser = "nixos";
           networking.hostName = "omni-desktop";
           nix.settings.experimental-features = [ "nix-command" "flakes" ];
-          environment.systemPackages = [ pkgs.curl pkgs.git ];
+          # forgejo and sqlite for the account's forge, run here by the PC's node when it leads.
+          environment.systemPackages = [ pkgs.curl pkgs.git pkgs.forgejo pkgs.sqlite ];
 
           # fleetd runs from boot as the owner (a system unit, under WSL), logged in or not.
           users.users.nixos = { uid = 1000; linger = true; extraGroups = [ "kvm" ]; };

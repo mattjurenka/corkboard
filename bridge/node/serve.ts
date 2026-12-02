@@ -24,7 +24,9 @@
 // CORKBOARD_FORGE_UNIX (a unix socket; default <state>/node/forge/forgejo.sock),
 // trusting the user header CORKBOARD_FORGE_USER_HEADER names. With
 // CORKBOARD_FORGEJO, the node runs it there while it's the account's
-// leader (forgejo.ts), state in <state>/node/forge/.
+// leader (forgejo.ts), state in <state>/node/forge/. On Windows without
+// it, the fleet WSL distro's Forgejo, once there is the distro
+// (forge-host.ts's wslForge).
 //
 // <state>/node/ has config.json (boards, brains, origin, port, host,
 // timezone: what the flags add to), oauth.json, calendar.json, blobs/
@@ -52,6 +54,7 @@ import { accountObject, dayObject, fleetObject, listObjects } from "./objects";
 import { FleetRecords, FORGE_GATE } from "./fleet";
 import { ForgeRecords, forgeHandler } from "./forge";
 import { Forgejo } from "./forgejo";
+import { wslForge } from "./forge-host";
 import { Replicas } from "./replicas";
 import { Data } from "./data";
 import { Search } from "./search";
@@ -220,11 +223,13 @@ export async function startNode(o: NodeOptions = {}) {
     });
     consolidator.start();
     const forgeRecords = new ForgeRecords(replicas);
+    const forgeBin = process.env.CORKBOARD_FORGEJO;
+    // Windows has no Forgejo: the fleet distro's, if this PC has one.
+    const inWsl = forgeBin ? undefined : wslForge(NODE_DIR);
     const forgeUnix = process.env.CORKBOARD_FORGE_UNIX ?? join(NODE_DIR, "forge", "forgejo.sock");
-    const forgeHeader = process.env.CORKBOARD_FORGE_USER_HEADER ?? "X-Corkboard-Forge-User";
+    const forgeHeader = inWsl?.userHeader ?? process.env.CORKBOARD_FORGE_USER_HEADER ?? "X-Corkboard-Forge-User";
     const forgejo = forgeHandler({
-      upstream: "http://forgejo.invalid",
-      unix: forgeUnix,
+      ...(inWsl ? { upstream: `http://127.0.0.1:${inWsl.port}` } : { upstream: "http://forgejo.invalid", unix: forgeUnix }),
       userHeader: forgeHeader,
       records: forgeRecords,
       account: () => (r?.account ? { id: r.account, key: d.cert.body.account } : undefined),
@@ -297,10 +302,12 @@ export async function startNode(o: NodeOptions = {}) {
       }
     }
     // Forgejo, on the leader (leader.ts's forgeKeeper).
-    const forgeBin = process.env.CORKBOARD_FORGEJO;
-    const forgeProcess = forgeBin ? new Forgejo({ bin: forgeBin, static: process.env.CORKBOARD_FORGEJO_STATIC, dir: join(NODE_DIR, "forge"), unix: forgeUnix, userHeader: forgeHeader, url: process.env.CORKBOARD_FORGE_URL, defaultUrl: tunnel && `${tunnel.url}/forge/` }) : undefined;
+    const forgeUrl = { url: process.env.CORKBOARD_FORGE_URL, defaultUrl: tunnel && `${tunnel.url}/forge/` };
+    const forgeProcess = forgeBin
+      ? new Forgejo({ bin: forgeBin, static: process.env.CORKBOARD_FORGEJO_STATIC, dir: join(NODE_DIR, "forge"), unix: forgeUnix, userHeader: forgeHeader, ...forgeUrl })
+      : inWsl && new Forgejo({ bin: "forgejo", dir: inWsl.dir, port: inWsl.port, host: inWsl.host, userHeader: forgeHeader, ...forgeUrl });
     // Its state to the relay as it runs, and from it before it starts here (snapshots.ts).
-    const snapshots = forgeProcess && r && new ForgeSnapshots({ dir: join(NODE_DIR, "forge"), replicas, blobs: r });
+    const snapshots = forgeProcess && r && new ForgeSnapshots({ dir: inWsl?.dir ?? join(NODE_DIR, "forge"), host: inWsl?.host, replicas, blobs: r });
     const keepForge = forgeKeeper({
       forge: forgeProcess,
       me: d.device.id,
