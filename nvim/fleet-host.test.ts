@@ -110,3 +110,20 @@ test("an environment not heard from is forgotten once that's a yes; one that's f
   expect(r.asked.filter(([op]) => op === "fleet_forget")).toEqual([["fleet_forget", "omni"]]);
   expect(r.sent.filter(([m]) => m === "toast").map(([, kind, text]) => [kind, text])).toEqual([["pending", "forgetting omni"], ["done", "forgot omni"]]);
 });
+
+test("an environment of this PC's name, whatever its case, says it's this pc, and stale is forgotten as any other", () => {
+  const now = new Date().toISOString();
+  const status = { platform: "win32", environment: "desktop", complete: false, steps: [{ id: "windows", title: "windows supports wsl 2", state: "ok" }] };
+  const r = run(
+    { fleet_get: [fleet([{ name: "DESKTOP", seen: old }, { name: "droplet", seen: now }])], fleet_setup_status: [{ result: status }] },
+    `local has = vim.fn.has
+     vim.fn.has = function(f) return f == "win32" and 1 or has(f) end
+     local f = require("corkboard.fleet")
+     f.load()
+     f.load_setup()
+     local groups = vim.tbl_map(function(g) return { g.name, g.pc or false, g.stale or false } end, f.state().groups)
+     f.forget("DESKTOP")
+     return { groups = groups, asking = f.state().asking }`,
+  );
+  expect(r.out).toEqual({ groups: [["DESKTOP", true, true], ["droplet", false, false]], asking: { forget: "DESKTOP", task: "DESKTOP" } });
+});

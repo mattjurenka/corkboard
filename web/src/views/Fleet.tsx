@@ -76,7 +76,7 @@ type Detail = { name: string; host?: Host; vm?: Vm };
 // budget: the agents' memory budget, or with ram, the machine's memory.
 // monitor: with m, its machines' resources, each row now and as of late as
 // fractions of the most it could be.
-type Group = { name?: string; ago?: string; stale?: boolean; budget?: number; used?: number; ram?: boolean; idle?: string[]; silent?: boolean; monitor?: Panel[]; cards: Card[] };
+type Group = { name?: string; ago?: string; stale?: boolean; pc?: boolean; budget?: number; used?: number; ram?: boolean; idle?: string[]; silent?: boolean; monitor?: Panel[]; cards: Card[] };
 type Panel = { name: string; rows: { label: string; value: string; max: string; frac: number; history: Sample[] }[] };
 // at: the time of day it was taken.
 type Sample = { frac: number; value: string; at?: string };
@@ -182,6 +182,7 @@ export function Fleet({ state, win, focused, nvim }: ViewProps<FleetState>) {
             {g.name && (
               <h2 className="flex flex-wrap items-baseline gap-x-2ch">
                 <span className="font-bold uppercase">{g.name}</span>
+                {g.pc && <span className="text-primary">this pc</span>}
                 {g.budget != null && g.used != null && <Meter used={g.used} budget={g.budget} ram={g.ram} />}
                 <span className="text-muted-foreground">
                   {[g.ago && (g.stale ? `not heard from since ${g.ago}` : `seen ${g.ago}`), ...(g.idle ?? [])].filter(Boolean).join(" · ")}

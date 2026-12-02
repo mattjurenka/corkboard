@@ -411,6 +411,10 @@ local function by_machine(machine, spawns, shown)
   local groups = {}
   local envs = vim.deepcopy(fleet and fleet.environments or {})
   local here = machine and machine.environment
+  -- The environment fleet on this PC sets up (wsl.ts's environmentName),
+  -- whatever its case: one an earlier install left, gone stale, says so.
+  local pc = setup and setup.platform == "win32" and nil_if_null(setup.environment)
+  pc = type(pc) == "string" and pc:lower() or nil
   -- Sessions on a machine whose fleetd the Worker hasn't heard of.
   if here and not vim.iter(envs):any(function(e) return e.name == here end) then
     table.insert(envs, { name = here })
@@ -504,6 +508,7 @@ local function by_machine(machine, spawns, shown)
     end
     table.insert(groups, {
       name = e.name, ago = e.seen and ago(e.seen) or nil, stale = (e.seen and stale(e)) or nil,
+      pc = (pc and type(e.name) == "string" and e.name:lower() == pc) or nil,
       budget = budget, used = used, ram = ram, idle = idle, cards = cards,
       silent = (e.seen and not r) or nil,
     })
@@ -608,6 +613,7 @@ local function render_text()
   for _, g in ipairs(s.groups) do
     if g.name then
       local head = { g.name:upper() }
+      if g.pc then table.insert(head, "this pc") end
       if g.budget then table.insert(head, string.format("%s of %s%s", gib(g.used), gib(g.budget), g.ram and " RAM" or "")) end
       if g.ago then table.insert(head, g.stale and ("not heard from since " .. g.ago) or ("seen " .. g.ago)) end
       vim.list_extend(head, g.idle or {})
