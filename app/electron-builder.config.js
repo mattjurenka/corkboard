@@ -53,7 +53,17 @@ export default {
         }
       : {}),
   },
-  nsis: { oneClick: true, perMachine: false, artifactName: "${productName}-${version}-win-${arch}-setup.${ext}" },
+  // Not one-click: its install shows nothing for a minute, then starts the
+  // app. This one shows its progress, and its last page a "Run corkboard"
+  // box. Per user, where it goes not asked; build/installer.nsh is its
+  // uninstaller's question about the data.
+  nsis: {
+    oneClick: false,
+    perMachine: false,
+    allowToChangeInstallationDirectory: false,
+    runAfterFinish: true,
+    artifactName: "${productName}-${version}-win-${arch}-setup.${ext}",
+  },
 
   linux: {
     target: [

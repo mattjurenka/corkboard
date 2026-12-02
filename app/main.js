@@ -288,7 +288,9 @@ async function updates() {
         cancelId: 1,
       };
       const { response } = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
-      if (response === 0) autoUpdater.quitAndInstall();
+      // Silent, and started again after: the Windows installer is a wizard
+      // now (electron-builder.config.js), which an update needn't click through.
+      if (response === 0) autoUpdater.quitAndInstall(true, true);
     });
     await autoUpdater.checkForUpdates();
   } catch (err) {
