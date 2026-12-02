@@ -7,6 +7,7 @@
     nixos-wsl = {
       url = "github:nix-community/NixOS-WSL/05721a428830972f025a8575b1a19c418d422d1b";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-compat.url = "github:edolstra/flake-compat/5edf11c44bc78a0d334f6334cdaf7d60d732daab";
     };
   };
 

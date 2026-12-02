@@ -14,6 +14,9 @@ export const NIXOS_WSL_TAG = "2605.7.2";
 // the release's module fails against it (its boot.bootspec.enable, which
 // unstable has dropped, 2026-12-01); main's evaluates the whole host.
 export const NIXOS_WSL_MODULE = "05721a428830972f025a8575b1a19c418d422d1b";
+// Its one input that doesn't follow ours, at the rev its own flake.lock has:
+// with it, every input is pinned, so every PC on a release locks the same.
+export const FLAKE_COMPAT = "5edf11c44bc78a0d334f6334cdaf7d60d732daab";
 // Where corkboard's releases are tagged (v<app version>).
 export const CORKBOARD_FLAKE = "github:mattjurenka/corkboard";
 // NixOS-WSL's login user, which owns the fleet: uid 1000 in every distro it makes.
@@ -104,6 +107,7 @@ export function hostFlake(i: HostInput): string {
     nixos-wsl = {
       url = ${str(`github:nix-community/NixOS-WSL/${NIXOS_WSL_MODULE}`)};
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-compat.url = ${str(`github:edolstra/flake-compat/${FLAKE_COMPAT}`)};
     };
   };
 
