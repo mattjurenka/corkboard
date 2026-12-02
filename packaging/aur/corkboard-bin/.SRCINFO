@@ -1,6 +1,6 @@
 pkgbase = corkboard-bin
 	pkgdesc = Neovim with Claude Code agents beside it
-	pkgver = 0.1.0rc12
+	pkgver = 0.1.0rc13
 	pkgrel = 1
 	url = https://corkboard.fyi
 	arch = x86_64
@@ -22,12 +22,12 @@ pkgbase = corkboard-bin
 	options = !strip
 	options = !debug
 	source = corkboard.desktop
-	source = corkboard-0.1.0rc12.png::https://raw.githubusercontent.com/mattjurenka/corkboard/v0.1.0-rc12/app/build/icons/512x512.png
+	source = corkboard-0.1.0rc13.png::https://raw.githubusercontent.com/mattjurenka/corkboard/v0.1.0-rc13/app/build/icons/512x512.png
 	sha256sums = 72b13912c59995b96356ab8790dd8cc834c7369cd3bd1b66ccb8a0b09e65bb1f
 	sha256sums = 6256d201100e18a24b5ecaa0036cd75697ac7ce158d3fb1ab88224145ac208c1
-	source_x86_64 = corkboard-0.1.0-rc12-linux-x64.tar.gz::https://corkboard.fyi/d/corkboard-0.1.0-rc12-linux-x64.tar.gz?r=aur
-	sha256sums_x86_64 = fc73e1d705b8396d7981a33b9e63de799cbdfca74a666c2306cb479df02b700b
-	source_aarch64 = corkboard-0.1.0-rc12-linux-arm64.tar.gz::https://corkboard.fyi/d/corkboard-0.1.0-rc12-linux-arm64.tar.gz?r=aur
-	sha256sums_aarch64 = 8bc2715cb2ca8286b88191b84792ddf72c24a9a3881892bb770b6e980a530527
+	source_x86_64 = corkboard-0.1.0-rc13-linux-x64.tar.gz::https://corkboard.fyi/d/corkboard-0.1.0-rc13-linux-x64.tar.gz?r=aur
+	sha256sums_x86_64 = ec7d3b9cc5f752a23aeb066b839ee139d8144ceede4a97628b9fdecfc7e343a8
+	source_aarch64 = corkboard-0.1.0-rc13-linux-arm64.tar.gz::https://corkboard.fyi/d/corkboard-0.1.0-rc13-linux-arm64.tar.gz?r=aur
+	sha256sums_aarch64 = 2b0d8bd75177426ecdc3faaac88aa03906951417341fdf50072a36b2f50ebd0e
 
 pkgname = corkboard-bin

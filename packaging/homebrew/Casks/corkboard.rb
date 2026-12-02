@@ -1,9 +1,9 @@
 cask "corkboard" do
   arch arm: "arm64", intel: "x64"
 
-  version "0.1.0-rc12"
-  sha256 arm:   "fb71bdb101eb1c37b9060943d6bdb49170b234e35afd875bfa9d8e644bc3060a",
-         intel: "197dd37b5d9c87dce21509ce1ab46bcc9a309da1b3bdaceb959e2fa100941909"
+  version "0.1.0-rc13"
+  sha256 arm:   "f100fe01c8b57180fe44e6ae9e6a76d741855fb4601982fe646d9be1eb38787e",
+         intel: "093ab84352303b4cec154385c25d027aa920b6294a3a87f8d3b145badcfaa7c8"
 
   # Through corkboard.fyi, which counts the download and sends it on to the
   # GitHub release.
