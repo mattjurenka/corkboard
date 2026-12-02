@@ -106,11 +106,6 @@ function refuseTwice() {
   if (store.started()) throw new Error(`this machine has half an account (${store.dir}: root.json or device.json without the other); nothing's made over it`);
 }
 
-async function keep(root: Uint8Array, device: Device, cert: Signed<DeviceCert>, name: string, args: string[], relay: string | null = CLOUD) {
-  await store.saveRoot(root, passphrase(args, true));
-  store.saveDevice(relay, name, device, cert);
-}
-
 // An account on this machine only, its key in the keychain: what init
 // --local makes, and the first start's page when it's asked to (onboarding.ts).
 export async function localAccount(name = hostname(), pass?: string) {
@@ -123,6 +118,29 @@ export async function localAccount(name = hostname(), pass?: string) {
   return { root, account: keys.id };
 }
 
+// An account made at the relay, this machine its first device: init, and
+// the first start's page (onboarding.ts). invite: the relay's, where it
+// wants one (the hosted one doesn't).
+export async function cloudAccount(name = hostname(), pass?: string, invite: string | null = null) {
+  refuseTwice();
+  const root = newRoot();
+  const keys = accountKeys(root);
+  const device = newDevice();
+  const cert = certify(keys, device, name);
+  const relay = relayFor(device, cert);
+  await relay.createAccount(creation(keys, CLOUD, invite), cert);
+  await store.saveRoot(root, pass);
+  store.saveDevice(CLOUD, name, device, cert);
+  await relay.signIn();
+  return { root, account: keys.id };
+}
+
+// Whether this machine's account is on a relay: false for one only here.
+export const accountOnline = () => {
+  const d = store.device();
+  return !!d && store.exists() && d.relay !== null;
+};
+
 async function init(args: string[]) {
   refuseTwice();
   const name = option(args, "--name") ?? hostname();
@@ -131,32 +149,31 @@ async function init(args: string[]) {
     console.log(`Made the account ${account} on this machine (${name}) only; corkboard-bridge e2ee publish puts it on ${CLOUD}.\n`);
     return printPhrase(root, "Its recovery phrase, which is the only way back in with every device gone. Write it down; it isn't shown again:");
   }
-  const root = newRoot();
-  const keys = accountKeys(root);
-  const device = newDevice();
-  const cert = certify(keys, device, name);
-  const relay = relayFor(device, cert);
-  const invite = option(args, "--invite") ?? null;
-  await relay.createAccount(creation(keys, CLOUD, invite), cert);
-  await keep(root, device, cert, name, args);
-  await relay.signIn();
-  console.log(`Made the account ${keys.id} on ${CLOUD}, with this machine (${name}) as its first device.\n`);
+  const { root, account } = await cloudAccount(name, passphrase(args, true), option(args, "--invite") ?? null);
+  console.log(`Made the account ${account} on ${CLOUD}, with this machine (${name}) as its first device.\n`);
   printPhrase(root, "Its recovery phrase, which is the only way back in with every device gone. Write it down; it isn't shown again:");
+}
+
+// An account made only here, made at the relay with the keys it already
+// has: publish, and the Fleet tab's setup (boards.ts), whose node then
+// starts again online and pushes what it kept meanwhile.
+export async function publishAccount(pass?: string, invite: string | null = null) {
+  const d = store.device();
+  if (!d || !store.exists()) throw new Error("this machine isn't in an account");
+  if (d.relay !== null) throw new Error(`this machine's account is on ${d.relay} already`);
+  const keys = accountKeys(await store.root(pass));
+  const relay = relayFor(d.device, d.cert);
+  await relay.createAccount(creation(keys, CLOUD, invite), d.cert);
+  store.saveDevice(CLOUD, d.name, d.device, d.cert);
+  await relay.signIn();
+  return keys.id;
 }
 
 // An account made --local, made at the relay with the keys it already has,
 // and each object's queue pushed: the index first, then what it lists. The
 // replicas on disk don't change; they only have somewhere to sync now.
 async function publish(args: string[]) {
-  const d = store.device();
-  if (!d || !store.exists()) throw new Error("this machine isn't in an encrypted account: corkboard-bridge e2ee init --local");
-  if (d.relay !== null) throw new Error(`this machine's account is on ${d.relay} already`);
-  const root = await store.root(passphrase(args, false));
-  const keys = accountKeys(root);
-  const relay = relayFor(d.device, d.cert);
-  await relay.createAccount(creation(keys, CLOUD, option(args, "--invite") ?? null), d.cert);
-  store.saveDevice(CLOUD, d.name, d.device, d.cert);
-  await relay.signIn();
+  const keys = { id: await publishAccount(passphrase(args, false), option(args, "--invite") ?? null) };
   const me = await signedIn(args);
   const object = indexId(me.root);
   const index = await Replica.open({ transport: me.relay, key: indexKey(me.root), object, device: me.device.id, store: store.replica(object) });

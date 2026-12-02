@@ -10,6 +10,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import { type Host, which } from "../lib/command";
 
 const WIN = process.platform === "win32";
 
@@ -27,7 +28,9 @@ type Kind = {
 
 const sh = (command: string) => ({ command, argv: ["/bin/bash", "-c", command] });
 const powershell = (command: string) => ({ command, argv: ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command] });
-const has = (exe: string) => !!Bun.which(exe, { PATH: process.env.PATH ?? "" });
+// As sessions are started (lib/command.ts): on Windows an npm shim, claude.cmd,
+// is Claude Code too, and ~/.local/bin counts.
+const has = (exe: string, host?: Host) => !!which(exe, process.env, host);
 
 // Claude Code first: the default where it's there (agent/init.lua).
 const KINDS: Kind[] = [
@@ -87,10 +90,10 @@ const run: Run = async (argv) => {
   return { code, output: out + err };
 };
 
-function view() {
+function view(host?: Host) {
   const path = refreshPath();
   return {
-    agents: KINDS.map((k) => ({ name: k.name, label: k.label, url: k.url, note: k.note ?? null, installed: has(k.exe), command: k.install?.()?.command ?? null })),
+    agents: KINDS.map((k) => ({ name: k.name, label: k.label, url: k.url, note: k.note ?? null, installed: has(k.exe, host), command: k.install?.()?.command ?? null })),
     path,
     installing: installing ?? null,
     failed: failed ?? null,
@@ -119,8 +122,8 @@ async function install(kind: Kind, argv: string[], runs: Run) {
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 // The page's calls, already let in (server.ts checks its origin and token).
-export async function agents(req: Request, path: string, runs: Run = run): Promise<Response> {
-  if (path === "/agents" && req.method === "GET") return json(view());
+export async function agents(req: Request, path: string, runs: Run = run, host?: Host): Promise<Response> {
+  if (path === "/agents" && req.method === "GET") return json(view(host));
   if (path !== "/agents/install") return json({ error: "not found" }, 404);
   if (req.method !== "POST") return json({ error: "POST" }, 405);
   const { name } = (await req.json().catch(() => ({}))) as { name?: unknown };

@@ -18,7 +18,7 @@ import { nvimFlushed, startLatency } from "./latency";
 import { navigate } from "./lib/nav";
 import { closed, reconnect } from "./reconnect";
 import { openListed } from "./views/Projects";
-import { type AccountCall, Welcome } from "./components/Welcome";
+import { type AccountCall, NoAnswer, Welcome } from "./components/Welcome";
 import { AgentsScreen, type AgentsView } from "./components/Agents";
 import { bridge, setBridgeToken } from "./lib/bridge";
 
@@ -73,13 +73,26 @@ const ephemeral = board || (wasm === "ephemeral" && owner && name);
 // again when a session is asked for (corkboard.agents below).
 if (!ephemeral) await welcome();
 if (!ephemeral && !host && !view) await agentsFirst();
+// Asked on every start, whatever the page kept from the last: a bridge
+// that has no account (made over, revoked, moved away) asks again. One that
+// doesn't answer says so, with again, rather than the page going on to a
+// Neovim that may wait on the account; one that doesn't know /account (404)
+// doesn't ask.
 async function welcome() {
   const call: AccountCall = (path, body) => bridge(path, body, body === undefined && path === "/account" ? "GET" : "POST");
-  const asked = await call("/account").catch(() => undefined);
-  if (!asked || asked.account) return;
-  const at = document.getElementById("root")!;
-  const page = createRoot(at);
-  await new Promise<void>((done) => page.render(<Welcome call={call} done={done} resume={asked.join} />));
+  const page = createRoot(document.getElementById("root")!);
+  let asked: Awaited<ReturnType<AccountCall>> | undefined;
+  while (!asked) {
+    try {
+      asked = await call("/account");
+    } catch (e) {
+      const why = (e as Error).message;
+      if (/^404\b/.test(why)) break;
+      await new Promise<void>((again) => page.render(<NoAnswer error={why} again={again} />));
+    }
+  }
+  const resume = asked?.join;
+  if (asked && !asked.account) await new Promise<void>((done) => page.render(<Welcome call={call} done={done} resume={resume} />));
   page.unmount();
 }
 async function agentsFirst() {
@@ -178,6 +191,11 @@ let tabLabels: Record<string, NonNullable<Tab["label"]>> = {};
 let tabNames: Record<string, string> = {};
 const labelTabs = (tabs: Tab[]) =>
   tabs.map((t) => ({ ...t, name: tabNames[t.tab.id] ?? t.name, label: tabLabels[t.tab.id] }));
+// A Neovim that hasn't drawn after a while says it's being waited for, so
+// a start that hangs isn't an empty window.
+const STARTING = "waiting for neovim to start";
+let drawn = false;
+setTimeout(() => !drawn && !store.get().status && store.set({ status: STARTING }), 10_000);
 rpc.on("redraw", (batches: any[]) => {
   grid.redraw(batches);
   for (const [name, ...calls] of batches) {
@@ -187,6 +205,10 @@ rpc.on("redraw", (batches: any[]) => {
     }
   }
   if (batches.some(([name]) => name === "flush")) {
+    if (!drawn) {
+      drawn = true;
+      if (store.get().status === STARTING) store.set({ status: null });
+    }
     applyLayout();
     nvimFlushed();
   }

@@ -12,6 +12,10 @@
 // the account's channels (the bridge's loopback /forge/, fleetd's slot
 // proxy).
 //
+// On Windows it runs in the fleet WSL distro (forge-host.ts), on a port of
+// 127.0.0.1 rather than a socket; any program here can reach that, so the
+// user header's name is a secret then (serve.ts).
+//
 //   CORKBOARD_FORGEJO          the forgejo binary; without it, the node runs none
 //   CORKBOARD_FORGEJO_STATIC   its static files (nixpkgs' forgejo.data), for a
 //                              build without them embedded
@@ -24,13 +28,18 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
+import { type ForgeHost, type Served, localHost } from "./forge-host";
 
 export type ForgejoConfig = {
   bin: string;
   static?: string;
   dir: string;
-  unix: string;
+  // Where it listens: a unix socket, or a port of 127.0.0.1.
+  unix?: string;
+  port?: number;
   userHeader: string;
+  // Where it runs (the local machine without one).
+  host?: ForgeHost;
   // ROOT_URL: url always, else defaultUrl when app.ini has none.
   url?: string;
   defaultUrl?: string;
@@ -85,22 +94,23 @@ export function getIni(text: string, section: string, key: string): string | und
 }
 
 // What the node's Forgejo is, on every start (was: app.ini as it is).
-export function managed(o: ForgejoConfig, user = userInfo().username, was = ""): Ini {
+export function managed(o: ForgejoConfig, user = o.host?.user ?? userInfo().username, was = ""): Ini {
   const root = o.url ?? (getIni(was, "server", "ROOT_URL") ? undefined : o.defaultUrl);
+  const at = (...p: string[]) => (o.host ? o.host.inner(join(o.dir, ...p)) : join(o.dir, ...p));
+  const listen: Record<string, string> = o.port ? { PROTOCOL: "http", HTTP_ADDR: "127.0.0.1", HTTP_PORT: String(o.port) } : { PROTOCOL: "http+unix", HTTP_ADDR: o.host ? o.host.inner(o.unix!) : o.unix! };
   return {
-    "": { RUN_USER: user, WORK_PATH: o.dir },
+    "": { RUN_USER: user, WORK_PATH: at() },
     server: {
-      PROTOCOL: "http+unix",
-      HTTP_ADDR: o.unix,
-      APP_DATA_PATH: join(o.dir, "data"),
+      ...listen,
+      APP_DATA_PATH: at("data"),
       ...(o.static && { STATIC_ROOT_PATH: o.static }),
       ...(root && { ROOT_URL: root }),
       DISABLE_SSH: "true",
       START_SSH_SERVER: "false",
       SSH_CREATE_AUTHORIZED_KEYS_FILE: "false",
     },
-    database: { DB_TYPE: "sqlite3", PATH: join(o.dir, "data", "forgejo.db") },
-    repository: { ROOT: join(o.dir, "repos") },
+    database: { DB_TYPE: "sqlite3", PATH: at("data", "forgejo.db") },
+    repository: { ROOT: at("repos") },
     security: { REVERSE_PROXY_AUTHENTICATION_USER: o.userHeader, COOKIE_REMEMBER_NAME: "forge_remember" },
     session: { COOKIE_NAME: "forge_session" },
     service: { ENABLE_REVERSE_PROXY_AUTHENTICATION: "true", ENABLE_REVERSE_PROXY_AUTHENTICATION_API: "true" },
@@ -110,11 +120,11 @@ export function managed(o: ForgejoConfig, user = userInfo().username, was = ""):
 
 // A new forge's, before managed(): private, nobody signs up, and Forgejo's
 // own login only for the browser.
-async function fresh(bin: string): Promise<string> {
+async function fresh(bin: string, host: ForgeHost): Promise<string> {
   const secret = async (name: string) => {
-    const p = Bun.spawn([bin, "generate", "secret", name], { stdout: "pipe", stderr: "inherit" });
-    const out = (await new Response(p.stdout).text()).trim();
-    if ((await p.exited) !== 0 || !out) throw new Error(`forgejo generate secret ${name} failed`);
+    const r = await host.run([bin, "generate", "secret", name]);
+    const out = r.out.trim();
+    if (r.code !== 0 || !out) throw new Error(`forgejo generate secret ${name} failed: ${r.err.trim().split("\n").pop()}`);
     return out;
   };
   return setIni("", {
@@ -132,12 +142,23 @@ async function fresh(bin: string): Promise<string> {
 }
 
 export class Forgejo {
-  private proc: ReturnType<typeof Bun.spawn> | undefined;
+  private proc: Served | undefined;
   private want = false;
   private starting: Promise<void> | undefined;
   private again: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private o: ForgejoConfig) {}
+  private host: ForgeHost;
+
+  constructor(private o: ForgejoConfig) {
+    this.host = o.host ?? localHost();
+  }
+
+  // Its work path, ini and environment, as it sees them.
+  private get args() {
+    const { inner, user } = this.host;
+    const dir = inner(this.o.dir);
+    return { dir, config: ["--config", inner(this.ini), "--work-path", dir], env: { HOME: dir, GITEA_WORK_DIR: dir, USER: user } };
+  }
 
   get ini() {
     return join(this.o.dir, "custom", "conf", "app.ini");
@@ -155,19 +176,19 @@ export class Forgejo {
 
   private async launch() {
     const { dir, unix, bin } = this.o;
-    for (const d of [dirname(this.ini), join(dir, "data"), join(dir, "repos"), dirname(unix)]) mkdirSync(d, { recursive: true, mode: 0o700 });
-    const was = existsSync(this.ini) ? readFileSync(this.ini, "utf8") : await fresh(bin);
+    for (const d of [dirname(this.ini), join(dir, "data"), join(dir, "repos"), ...(unix ? [dirname(unix)] : [])]) mkdirSync(d, { recursive: true, mode: 0o700 });
+    const was = existsSync(this.ini) ? readFileSync(this.ini, "utf8") : await fresh(bin, this.host);
     writeFileSync(this.ini, setIni(was, managed(this.o, undefined, was)), { mode: 0o600 });
-    const env = { ...process.env, HOME: dir, GITEA_WORK_DIR: dir, USER: userInfo().username };
+    const { config, env } = this.args;
     // The repos' hooks name the binary and app.ini, which a move or an
     // upgrade changes (as nixpkgs' module does on each start).
     if (readdirSync(join(dir, "repos")).length) {
-      const hooks = Bun.spawn([bin, "admin", "regenerate", "hooks", "--config", this.ini, "--work-path", dir], { cwd: dir, env, stdout: "ignore", stderr: "inherit" });
-      if ((await hooks.exited) !== 0) console.error("node: forgejo: regenerating the repos' hooks failed");
+      const hooks = await this.host.run([bin, "admin", "regenerate", "hooks", ...config], { cwd: dir, env });
+      if (hooks.code !== 0) console.error(`node: forgejo: regenerating the repos' hooks failed: ${hooks.err.trim().split("\n").pop()}`);
     }
     if (!this.want) return;
-    rmSync(unix, { force: true });
-    const p = Bun.spawn([bin, "web", "--config", this.ini, "--work-path", dir], { cwd: dir, env, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
+    if (unix) rmSync(unix, { force: true });
+    const p = this.host.serve([bin, "web", ...config], { cwd: dir, env });
     this.proc = p;
     console.log(`node: forgejo started (pid ${p.pid})`);
     void p.exited.then((code) => {
@@ -182,10 +203,10 @@ export class Forgejo {
   // The forge's admins' logins, from its CLI (the forge's database, so it
   // needn't be running).
   async admins(): Promise<string[]> {
-    const p = Bun.spawn([this.o.bin, "admin", "user", "list", "--admin", "--config", this.ini, "--work-path", this.o.dir], { env: { ...process.env, HOME: this.o.dir }, stdout: "pipe", stderr: "pipe" });
-    const out = await new Response(p.stdout).text();
-    if ((await p.exited) !== 0) throw new Error(`forgejo admin user list: ${(await new Response(p.stderr).text()).trim().split("\n").pop()}`);
-    return out.split("\n").slice(1).map((l) => l.trim().split(/\s+/)[1]).filter((u): u is string => !!u);
+    const { config, env } = this.args;
+    const r = await this.host.run([this.o.bin, "admin", "user", "list", "--admin", ...config], { env: { HOME: env.HOME } });
+    if (r.code !== 0) throw new Error(`forgejo admin user list: ${r.err.trim().split("\n").pop()}`);
+    return r.out.split("\n").slice(1).map((l) => l.trim().split(/\s+/)[1]).filter((u): u is string => !!u);
   }
 
   async stop(ms = 20_000) {

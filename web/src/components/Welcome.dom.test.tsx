@@ -2,17 +2,19 @@
 // approved and the time left on it; a code that expired, a new one with ⏎.
 import "@/testing/dom";
 import { afterEach, describe, expect, test } from "bun:test";
-import { cleanup, press, render, settle } from "@/testing/render";
-import { type AccountCall, Welcome, left } from "./Welcome";
+import { cleanup, press, render, settle, type } from "@/testing/render";
+import { type AccountCall, Welcome, left, pickThree } from "./Welcome";
 
 afterEach(cleanup);
 
 describe("Welcome, joining", () => {
   test("shows the code, where to type it and how long it's good for", async () => {
     const expires = Date.now() + 9 * 60_000 + 30_000;
-    const call: AccountCall = async () => ({ join: { code: "JW3GN-5ET2R", expires } });
-    const { el } = render(<Welcome call={call} done={() => {}} resume={{ code: "JW3GN-5ET2R", expires }} />);
+    const qr = `corkboard-pair:1:JW3GN5ET2R:${"A".repeat(43)}`;
+    const call: AccountCall = async () => ({ join: { code: "JW3GN-5ET2R", qr, expires } });
+    const { el } = render(<Welcome call={call} done={() => {}} resume={{ code: "JW3GN-5ET2R", qr, expires }} />);
     await settle();
+    expect(el.querySelector("svg[aria-label='pairing code'] path")?.getAttribute("d")).toMatch(/^M\d+ \d+h1v1h-1z/);
     const text = el.textContent!;
     expect(text).toContain("JW3GN-5ET2R");
     expect(text).toContain("on a device in the account: ctrl+shift+p Pair a device, and type this code");
@@ -56,6 +58,80 @@ describe("Welcome, joined", () => {
     expect(el.textContent).toContain(`account ${joined.account}`);
     press(dialog, "Enter");
     expect(started).toBe(1);
+  });
+});
+
+const PHRASE = Array.from({ length: 24 }, (_, i) => `w${i + 1}`).join(" ");
+
+describe("Welcome, a new account", () => {
+  test("the relay wants an invite: asks for it, and makes the account with it", async () => {
+    const asked: unknown[] = [];
+    const call: AccountCall = async (path, body) => {
+      if (path !== "/account/create") return {};
+      asked.push(body);
+      return (body as { invite?: string } | undefined)?.invite === "abc" ? { account: "A", phrase: PHRASE } : { error: "an invite is wanted", invite: true };
+    };
+    const { el } = render(<Welcome call={call} done={() => {}} />);
+    const dialog = el.querySelector("[role=dialog]")!;
+    press(dialog, "1");
+    await settle();
+    expect(el.textContent).toContain("an invite is wanted");
+    const field = el.querySelector<HTMLInputElement>("input[aria-label=invite]")!;
+    type(field, " abc ");
+    press(field, "Enter");
+    await settle();
+    expect(asked).toEqual([undefined, { invite: "abc" }]);
+    expect(el.textContent).toContain("w24");
+  });
+
+  test("the relay wasn't reached: l makes it on this machine only", async () => {
+    const asked: unknown[] = [];
+    const call: AccountCall = async (_path, body) => (asked.push(body), body ? { account: "A", phrase: PHRASE } : { error: "corkboard.fyi didn't answer", offline: true });
+    const { el } = render(<Welcome call={call} done={() => {}} />);
+    const dialog = el.querySelector("[role=dialog]")!;
+    press(dialog, "1");
+    await settle();
+    expect(el.textContent).toContain("corkboard.fyi didn't answer");
+    expect(el.textContent).toContain("l on this machine only");
+    press(dialog, "l");
+    await settle();
+    expect(asked).toEqual([undefined, { local: true }]);
+    expect(el.textContent).toContain("w24");
+  });
+
+  test("the phrase is copied with c, then three of its words are said back before it starts", async () => {
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t: string) => void (copied = t) }, configurable: true });
+    let started = 0;
+    const call: AccountCall = async () => ({ account: "A", phrase: PHRASE });
+    const { el } = render(<Welcome call={call} done={() => started++} />);
+    const dialog = el.querySelector("[role=dialog]")!;
+    press(dialog, "1");
+    await settle();
+    press(dialog, "c");
+    await settle();
+    expect(copied).toBe(PHRASE);
+    expect(el.textContent).toContain("c copied");
+    press(dialog, "Enter");
+    await settle();
+    const fields = [...el.querySelectorAll<HTMLInputElement>("input")];
+    expect(fields).toHaveLength(3);
+    const at = fields.map((f) => Number(f.id.slice("word-".length)));
+    fields.forEach((f) => type(f, "nope"));
+    press(fields[2], "Enter");
+    await settle();
+    expect(el.textContent).toContain("those aren't the words");
+    expect(started).toBe(0);
+    fields.forEach((f, i) => type(f, `W${at[i] + 1}`));
+    press(fields[2], "Enter");
+    expect(started).toBe(1);
+  });
+});
+
+describe("pickThree", () => {
+  test("is three places, different and in order", () => {
+    const seq = [0.9, 0.1, 0.1, 0.5];
+    expect(pickThree(24, () => seq.shift()!)).toEqual([2, 12, 21]);
   });
 });
 

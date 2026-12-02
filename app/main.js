@@ -257,9 +257,13 @@ async function own(tries = 3) {
     profile: app.getPath("userData"),
     path,
     git,
+    // 75: the bridge asked to be started again (bridge/restart.ts), which
+    // isn't one of its tries.
     onExit: (code) => {
       console.error(`bridge exited (${code})`);
-      if (tries > 1 && !quitting) own(tries - 1).catch((err) => console.error(err));
+      if (quitting) return;
+      if (code === 75) own(tries).catch((err) => console.error(err));
+      else if (tries > 1) own(tries - 1).catch((err) => console.error(err));
     },
   });
   home = bridge.home;

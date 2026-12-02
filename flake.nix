@@ -131,7 +131,7 @@
           dontFixup = true;
           outputHashMode = "recursive";
           outputHash = {
-            x86_64-linux = "sha256-CPXDz0qrd9ZcdVWsX1gXoUWCJCMXYUllT/LTfJdEkVY=";
+            x86_64-linux = "sha256-jmDHNijPkpNMJWYrF6QnK61LjBgInOlH/A+ZI5S2prA=";
           }.${pkgs.stdenv.hostPlatform.system} or pkgs.lib.fakeHash;
         };
 

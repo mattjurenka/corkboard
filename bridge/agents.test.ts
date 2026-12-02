@@ -72,3 +72,18 @@ it.skipIf(process.platform === "win32")("runs a kind's installer, one at a time,
   expect(v.failed).toBeNull();
   expect(v.agents.find((a: any) => a.name === "claude").installed).toBe(true);
 });
+
+// Windows, where npm's Claude Code is only claude.cmd (and claude.ps1) in
+// %APPDATA%\npm: it's installed, as lib/command.ts runs it.
+it("finds an npm shim on Windows", async () => {
+  const PATHNOW = process.env.PATH;
+  process.env.PATH = "C:\\Users\\m\\AppData\\Roaming\\npm";
+  const host = { platform: "win32" as const, home: "C:\\Users\\m", exists: (p: string) => p.toLowerCase() === "c:\\users\\m\\appdata\\roaming\\npm\\claude.cmd", read: () => "" };
+  try {
+    const res = await agents(new Request("http://x/agents"), "/agents", undefined, host);
+    const v = (await res.json()) as { agents: { name: string; installed: boolean }[] };
+    expect(v.agents.map((a) => [a.name, a.installed])).toEqual([["claude", true], ["codex", false], ["opencode", false], ["agy", false]]);
+  } finally {
+    process.env.PATH = PATHNOW;
+  }
+});

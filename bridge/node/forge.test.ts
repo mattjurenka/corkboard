@@ -61,7 +61,9 @@ describe("the node's forge", () => {
 
   it("says so when the account has no forge", async () => {
     user = undefined;
-    expect((await call("/forge/api/v1/user")).status).toBe(503);
+    const res = await call("/forge/api/v1/user");
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as { error: string }).error).toMatch(/^git isn't set up on .+ yet$/);
     user = "matt";
   });
 

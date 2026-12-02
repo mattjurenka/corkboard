@@ -228,14 +228,15 @@ export const TITLES: { readonly [K in StepId]: string } = {
 };
 
 export type StepState = "ok" | "todo" | "running" | "failed" | "blocked";
-// id: what fleet_setup_run is asked to do: "fix" (the step's own action) or
-// "start" (boot the distro and check). confirm: what the user says yes to
+// id: what fleet_setup_run is asked to do: "fix" (the step's own action),
+// "start" (boot the distro and check) or "publish" (the account, made on this
+// machine only, put on the relay). confirm: what the user says yes to
 // first. pick: the config step's choices of slot size and count, with what
 // they're out of: the MiB WSL may use (limit) and the PC has (total), and
 // what the distro and each slot take beside the slots' own (reserve,
 // overhead).
 export type Sizing = ReturnType<typeof sizing> & { limit: number; total: number; reserve: number; overhead: number };
-export type Action = { id: "fix" | "start"; label: string; confirm?: string; pick?: Sizing };
+export type Action = { id: "fix" | "start" | "publish"; label: string; confirm?: string; pick?: Sizing };
 // progress: a running step's, where it can tell (the download, the apply).
 // retry: seconds until it's worth checking again, for a step that's waiting
 // on something that comes by itself (fleetd's check-in).
@@ -251,7 +252,7 @@ export type Status = {
   paused?: boolean;
   alwaysOn?: boolean;
 };
-export type RunInput = { action?: "fix" | "start"; confirmed?: boolean; slots?: number; memory?: number };
+export type RunInput = { action?: "fix" | "start" | "publish"; confirmed?: boolean; slots?: number; memory?: number };
 export type SetupEvent = { type: "fleet_setup"; step: StepId; line?: string; state?: StepState; detail?: string; progress?: Progress };
 
 // What setup has done, in state/fleet-setup.json.
@@ -305,6 +306,10 @@ export type Deps = {
   seen: (environment: string) => Promise<string | null>;
   // A relay-only device's cert, for the device step.
   sign: (device: string, box: string, name: string) => Promise<unknown>;
+  // The relay (its host), whether the account is on it, and putting it
+  // there, after which the bridge starts again to sync with it: run says
+  // what then.
+  publish?: { host: string; online: () => boolean | Promise<boolean>; run: (log: (line: string) => void) => Promise<string> };
   // How long the fleetd step waits for a check-in, and how often it looks.
   checkIn?: { wait: number; every: number };
   // NIXOS_WSL's entry for arch, unless a test's.
@@ -459,6 +464,9 @@ export class Setup {
         return { ok: false, detail: "no /dev/kvm", action: { id: "fix", label: "turn on nested virtualization", confirm: "wsl restarts" } };
       }),
     config: async (ctx) => {
+      const p = this.d.publish;
+      if (p && !(await p.online()))
+        return { ok: false, detail: "the account is only on this machine", action: { id: "publish", label: `put it on ${p.host}`, confirm: "corkboard restarts" } };
       const c = ctx.saved.config;
       const fix = async (detail: string): Promise<Check> => {
         const limit = await this.limit(ctx);
@@ -811,6 +819,10 @@ export class Setup {
       if (!before.ok && input.action === "start") {
         state = before.state === "failed" ? "failed" : "todo";
         detail = before.detail;
+      } else if (!before.ok && before.action?.id === "publish") {
+        if (!input.confirmed) throw new Error("that needs a yes first");
+        detail = await this.d.publish!.run(log);
+        state = "todo";
       } else if (!before.ok) {
         if (before.action?.id !== "fix") throw new Error(before.detail ?? "there's nothing to do");
         if (before.action.confirm && !input.confirmed) throw new Error("that needs a yes first");
@@ -1035,11 +1047,13 @@ export function appVersion(resources: string): string {
   }
 }
 
-export type MachineDeps = Pick<Deps, "account" | "seen" | "sign">;
+export type MachineDeps = Pick<Deps, "account" | "seen" | "sign" | "publish">;
+
+// Where the distro and its download are, under %LOCALAPPDATA%.
+export const wslDir = () => join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "corkboard", "wsl");
 
 // The setup on this machine, with what only the bridge knows given.
 export function machineSetup(state: string, resources: string, m: MachineDeps): Setup {
-  const local = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
   return new Setup({
     platform: process.platform,
     arch: process.arch,
@@ -1048,8 +1062,8 @@ export function machineSetup(state: string, resources: string, m: MachineDeps): 
     fetch,
     stateFile: join(state, "fleet-setup.json"),
     wslconfig: join(process.env.USERPROFILE || homedir(), ".wslconfig"),
-    installDir: join(local, "corkboard", "wsl", DISTRO),
-    downloadDir: join(local, "corkboard", "wsl"),
+    installDir: join(wslDir(), DISTRO),
+    downloadDir: wslDir(),
     // electron-builder's NSIS install puts it in resources/, beside the bridge's directory.
     elevate: process.env.CORKBOARD_ELEVATE || join(dirname(process.execPath), "..", "elevate.exe"),
     windowsBuild: () => Number(release().split(".")[2] ?? 0),

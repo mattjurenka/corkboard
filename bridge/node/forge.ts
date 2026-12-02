@@ -16,6 +16,7 @@
 //   forge                  user: the account's Forgejo login
 //   revoked:<hash>:<by>    statement: a grant taken back (a GrantRevocation)
 
+import { hostname } from "node:os";
 import { type Chain, type ForgeChallenge, type GrantRevocation, type Revoked, ANSWER_HEADER, CHAIN_HEADER, channelChallenge, checkAnswer, checkChain, checkGrantRevocation } from "../../lib/e2ee/forge";
 import { type DeviceCert, type Revocation, type Signed, fromB64url, fromUtf8 } from "../../lib/e2ee/wire";
 import { forgeProxy, type Upstream } from "../../forge/gate/proxy";
@@ -98,7 +99,8 @@ export function forgeHandler(o: ForgeConfig) {
     const to = new URL(path + url.search, o.upstream);
     if (!from) return forward(req, to, null, req.body);
     const user = o.records.user();
-    if (!user) return error(503, "the account has no forge yet");
+    // This machine leads the forge and has no Forgejo (none ships on Windows).
+    if (!user) return error(503, `git isn't set up on ${hostname()} yet`);
     if (from.body.role !== "relay") return forward(req, to, user, req.body);
     const a = o.account();
     if (!a) return error(503, "this node isn't signed in to its account");

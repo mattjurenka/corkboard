@@ -5,15 +5,20 @@
 // no account and so no node (server.ts); ready starts it.
 //
 //   GET  /account               { account, join }
-//   POST /account/create        { account, phrase }: the phrase is shown once
+//   POST /account/create        { invite?, local? } -> { account, phrase }: the phrase
+//                               is shown once. On the relay (cloud.ts), unless local:
+//                               { error, invite: true } when it wants an invite,
+//                               { error, offline: true } when it wasn't reached
 //   POST /account/recover       { phrase } -> { account }
 //   POST /account/join          { join }, once its code is there
 //   POST /account/join/confirm  { ok }: the six digits match, or don't
 //   POST /account/join/cancel
 
 import { hostname } from "node:os";
-import { joinAccount, localAccount, recoverAccount } from "./e2ee";
+import { CLOUD } from "./cloud";
+import { cloudAccount, joinAccount, localAccount, recoverAccount } from "./e2ee";
 import { Keystore } from "./keystore";
+import { RelayError } from "../lib/e2ee/relay";
 import { toPhrase } from "../lib/e2ee/phrase";
 import { showCode } from "../lib/e2ee/wire";
 
@@ -124,17 +129,28 @@ export async function account(req: Request, path: string, ready: () => Promise<v
     return json({ account: settled(), join: join?.view ?? null });
   }
   if (req.method !== "POST") return json({ error: "POST" }, 405);
-  const body = (await req.json().catch(() => ({}))) as { phrase?: unknown; ok?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { phrase?: unknown; ok?: unknown; invite?: unknown; local?: unknown };
   if (committed() && path !== "/account/join" && path !== "/account/join/confirm") return json({ error: "an account is being joined already" }, 409);
   try {
     switch (path) {
-      case "/account/create":
+      case "/account/create": {
+        const invite = typeof body.invite === "string" && body.invite.trim() ? body.invite.trim() : null;
         return await alone(async () => {
           endJoin();
-          const { root, account } = await localAccount(hostname(), pass());
+          let made: { root: Uint8Array; account: string };
+          try {
+            made = body.local === true ? await localAccount(hostname(), pass()) : await cloudAccount(hostname(), pass(), invite);
+          } catch (e) {
+            // The relay wants an invite (one of your own), or wasn't reached:
+            // the page asks for the one, and offers this machine only for the other.
+            if (e instanceof RelayError && e.status === 403) return json({ error: e.message, invite: true }, 403);
+            if (!(e instanceof RelayError) && !hasAccount()) return json({ error: `${CLOUD} didn't answer: ${(e as Error).message}`, offline: true }, 502);
+            throw e;
+          }
           await start(ready);
-          return json({ account, phrase: toPhrase(root) });
+          return json({ account: made.account, phrase: toPhrase(made.root) });
         });
+      }
       case "/account/recover": {
         const phrase = body.phrase;
         if (typeof phrase !== "string") return json({ error: "phrase" }, 400);

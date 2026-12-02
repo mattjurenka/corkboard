@@ -21,7 +21,6 @@
 // Attachments, LFS objects and avatars (data/ besides the database) aren't
 // kept.
 
-import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,6 +28,7 @@ import { random } from "../../lib/e2ee/keys";
 import { openBlob, sealBlob } from "../../lib/e2ee/record";
 import { LIMITS, b64url } from "../../lib/e2ee/wire";
 import { type Dict, dict } from "../../lib/dict";
+import { type ForgeHost, localHost } from "./forge-host";
 import type { Blobs } from "./handoff";
 import { FLEET, SEP } from "./objects";
 import type { Replicas } from "./replicas";
@@ -48,13 +48,19 @@ export type SnapshotConfig = {
   blobs: Blobs;
   git?: string;
   dbEveryMs?: number;
+  // Where git and SQLite run on its files (forgejo.ts's host).
+  host?: ForgeHost;
 };
 
 export class ForgeSnapshots {
   private lastDb = 0;
   private busy: Promise<void> | undefined;
 
-  constructor(private o: SnapshotConfig) {}
+  private host: ForgeHost;
+
+  constructor(private o: SnapshotConfig) {
+    this.host = o.host ?? localHost();
+  }
 
   private get rep() {
     const rep = this.o.replicas.get("fleet", FLEET);
@@ -81,11 +87,11 @@ export class ForgeSnapshots {
     writeFileSync(this.localFile, JSON.stringify({ ...this.local(), [id]: v }) + "\n", { mode: 0o600 });
   }
 
+  // Paths in args are the host's (inner); cwd the node's.
   private async git(args: string[], cwd?: string): Promise<string> {
-    const p = Bun.spawn([this.o.git ?? "git", ...args], { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
-    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-    if ((await p.exited) !== 0) throw new Error(`git ${args[0]}: ${err.trim().split("\n").pop()}`);
-    return out;
+    const r = await this.host.run([this.o.git ?? "git", ...args], { cwd, env: { GIT_TERMINAL_PROMPT: "0" } });
+    if (r.code !== 0) throw new Error(`git ${args[0]}: ${r.err.trim().split("\n").pop()}`);
+    return r.out;
   }
 
   // The bare repos under repos/, as owner/name (name with its .git).
@@ -161,7 +167,7 @@ export class ForgeSnapshots {
       if (!empty) {
         const tmp = mkdtempSync(join(this.o.dir, ".bundle-"));
         try {
-          await this.git(["bundle", "create", "-q", join(tmp, "b"), "--all"], path);
+          await this.git(["bundle", "create", "-q", this.host.inner(join(tmp, "b")), "--all"], path);
           bytes = readFileSync(join(tmp, "b"));
         } finally {
           rmSync(tmp, { recursive: true, force: true });
@@ -182,13 +188,7 @@ export class ForgeSnapshots {
     const tmp = mkdtempSync(join(this.o.dir, ".dump-"));
     try {
       const out = join(tmp, "forgejo.db");
-      const conn = new Database(db);
-      try {
-        conn.run("PRAGMA busy_timeout = 10000");
-        conn.run("VACUUM INTO ?", [out]);
-      } finally {
-        conn.close();
-      }
+      await this.host.vacuum(db, out);
       const ini = join(this.o.dir, "custom", "conf", "app.ini");
       await this.write(DB_SNAPSHOT, { at, ...(await this.put(Bun.gzipSync(readFileSync(out)))), ...(existsSync(ini) && { ini: readFileSync(ini, "utf8") }) });
       this.lastDb = now;
@@ -236,11 +236,11 @@ export class ForgeSnapshots {
     const tmp = mkdtempSync(join(parent, ".restore-"));
     try {
       const repo = join(tmp, "repo.git");
-      await this.git(["init", "-q", "--bare", repo]);
+      await this.git(["init", "-q", "--bare", this.host.inner(repo)]);
       const bytes = await this.get(rec);
       if (bytes.length) {
         writeFileSync(join(tmp, "b"), bytes);
-        await this.git(["fetch", "-q", join(tmp, "b"), "+refs/*:refs/*"], repo);
+        await this.git(["fetch", "-q", this.host.inner(join(tmp, "b")), "+refs/*:refs/*"], repo);
       }
       if (rec.head) await this.git(["symbolic-ref", "HEAD", rec.head], repo);
       const old = existsSync(path) ? join(tmp, "old") : undefined;

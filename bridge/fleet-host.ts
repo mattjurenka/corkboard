@@ -124,7 +124,8 @@ export function hostFlake(i: HostInput): string {
           wsl.defaultUser = ${str(OWNER)};
           networking.hostName = ${str(i.environment)};
           nix.settings.experimental-features = [ "nix-command" "flakes" ];
-          environment.systemPackages = [ pkgs.curl pkgs.git ];
+          # forgejo and sqlite for the account's forge, run here by the PC's node when it leads.
+          environment.systemPackages = [ pkgs.curl pkgs.git pkgs.forgejo pkgs.sqlite ];
 
           # fleetd runs from boot as the owner (a system unit, under WSL), logged in or not.
           users.users.${OWNER} = { uid = ${OWNER_UID}; linger = true; extraGroups = [ "kvm" ]; };
