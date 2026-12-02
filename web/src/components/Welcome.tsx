@@ -22,6 +22,32 @@ const CHOICES = [
   ["recover", "recover an account"],
 ] as const;
 
+// The bridge didn't answer the start's question (main.tsx's welcome): what
+// it said, and ⏎ to ask again, never an empty window.
+export function NoAnswer({ error, again }: { error: string; again: () => void }) {
+  return (
+    <div className="fixed inset-0 flex items-center justify-center bg-background font-mono text-foreground">
+      <div
+        role="alertdialog"
+        aria-label="corkboard"
+        tabIndex={-1}
+        ref={(el) => el?.focus()}
+        onKeyDown={(e) => e.key === "Enter" && again()}
+        className="flex w-[min(60ch,calc(100%-2ch))] flex-col border border-primary bg-background px-2ch pt-half pb-half outline-none"
+      >
+        <p className="text-primary">corkboard</p>
+        <p className="mt-row">the bridge didn't answer</p>
+        <p className="mt-half break-words text-blocked">{error}</p>
+        <p className="mt-half flex justify-end border-t pt-half">
+          <button type="button" onClick={again} className="cursor-pointer bg-primary px-half font-bold text-primary-foreground">
+            ⏎ again
+          </button>
+        </p>
+      </div>
+    </div>
+  );
+}
+
 // A join already under way (another tab's, or before a reload) is picked up.
 export function Welcome({ call, done, resume }: { call: AccountCall; done: () => void; resume?: Join }) {
   const [step, setStep] = useState<Step>(resume ? { at: "join", join: resume } : { at: "choose" });

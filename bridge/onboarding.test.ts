@@ -86,13 +86,34 @@ describe("the first start", () => {
   it("makes an account here once, showing its phrase", async () => {
     const m = await machine();
     expect(await m.call("/account")).toMatchObject({ status: 200, account: false, join: null });
-    const made = await m.call("/account/create");
+    const made = await m.call("/account/create", { invite: relay.invite });
     expect(made.status).toBe(200);
     expect(made.phrase.split(" ")).toHaveLength(24);
     expect(await m.ready()).toBe(1);
     expect(await m.call("/account")).toMatchObject({ account: true });
-    expect(await m.call("/account/create")).toMatchObject({ status: 400, error: expect.stringContaining("already in an account") });
+    expect(await m.call("/account/create", { invite: relay.invite })).toMatchObject({ status: 400, error: expect.stringContaining("already in an account") });
     expect(await m.call("/account/join")).toMatchObject({ status: 409 });
+  });
+
+  it("makes it on the relay, asking for an invite where the relay wants one", async () => {
+    const m = await machine();
+    expect(await m.call("/account/create")).toMatchObject({ status: 403, invite: true });
+    expect(await m.call("/account")).toMatchObject({ account: false });
+    const made = await m.call("/account/create", { invite: relay.invite });
+    expect(made.status).toBe(200);
+    // On the relay: another device signs in with the phrase's root.
+    const keys = accountKeys((await import("../lib/e2ee/phrase")).fromPhrase(made.phrase));
+    const device = newDevice();
+    await new Relay({ origin: relay.origin, device, cert: certify(keys, device, "phone") }).signIn();
+  });
+
+  it("offers this machine only when the relay isn't reached, and makes it so when asked", async () => {
+    const m = await machine({ CORKBOARD_CLOUD: "http://127.0.0.1:9" });
+    expect(await m.call("/account/create")).toMatchObject({ status: 502, offline: true });
+    expect(await m.call("/account")).toMatchObject({ account: false });
+    const made = await m.call("/account/create", { local: true });
+    expect(made.status).toBe(200);
+    expect(await m.call("/account")).toMatchObject({ account: true });
   });
 
   it("recovers one from its phrase, and not from a wrong one", async () => {
@@ -143,10 +164,10 @@ describe("the first start", () => {
 
   it("says there's an account only once its node is up, and makes one at a time", async () => {
     const m = await machine({ READY_MS: "1000" });
-    const made = m.call("/account/create");
+    const made = m.call("/account/create", { invite: relay.invite });
     await until(async () => ((await m.ready()) === 1 ? true : undefined));
     expect(await m.call("/account")).toMatchObject({ account: false });
-    expect(await m.call("/account/create")).toMatchObject({ status: 409 });
+    expect(await m.call("/account/create", { invite: relay.invite })).toMatchObject({ status: 409 });
     expect(await m.call("/account/join")).toMatchObject({ status: 409 });
     expect((await made).phrase.split(" ")).toHaveLength(24);
     expect(await m.call("/account")).toMatchObject({ account: true });
@@ -154,7 +175,7 @@ describe("the first start", () => {
 
   it("shows the phrase when the node doesn't start", async () => {
     const m = await machine({ READY_FAILS: "1" });
-    const made = await m.call("/account/create");
+    const made = await m.call("/account/create", { invite: relay.invite });
     expect(made.status).toBe(200);
     expect(made.phrase.split(" ")).toHaveLength(24);
     expect(await m.ready()).toBe(1);
@@ -166,7 +187,7 @@ describe("the first start", () => {
 
   it("starts a node that didn't start once again, however many ask", async () => {
     const m = await machine({ READY_FAILS: "1", READY_MS: "300" });
-    await m.call("/account/create");
+    await m.call("/account/create", { invite: relay.invite });
     const asked = await Promise.all([m.call("/account"), m.call("/account"), m.call("/account")]);
     expect(asked.map((a) => a.account)).toEqual([true, true, true]);
     expect(await m.ready()).toBe(2);
@@ -181,7 +202,7 @@ describe("the first start", () => {
     await m.call("/account/join/confirm", { ok: true });
     await approved;
     expect(await m.call("/account/join/cancel")).toMatchObject({ status: 409 });
-    expect(await m.call("/account/create")).toMatchObject({ status: 409 });
+    expect(await m.call("/account/create", { invite: relay.invite })).toMatchObject({ status: 409 });
     expect(await m.call("/account/recover", { phrase: toPhrase(a.root) })).toMatchObject({ status: 409 });
     expect(await m.call("/account")).toMatchObject({ account: false, join: { accepted: true } });
     expect(await until(async () => (await m.call("/account")).join?.account)).toBe(a.id);
@@ -197,7 +218,7 @@ describe("the first start", () => {
     await m.call("/account/join/confirm", { ok: true });
     await approved;
     expect(await until(async () => (await m.call("/account")).join?.account)).toBe(a.id);
-    expect(await m.call("/account/create")).toMatchObject({ status: 400, error: expect.stringContaining("already in an account") });
+    expect(await m.call("/account/create", { invite: relay.invite })).toMatchObject({ status: 400, error: expect.stringContaining("already in an account") });
     // The start still going isn't waited on again, nor another begun.
     const asked = Date.now();
     expect(await m.call("/account")).toMatchObject({ account: true });
