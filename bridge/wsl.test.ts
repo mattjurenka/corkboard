@@ -524,6 +524,30 @@ describe("the setup", () => {
     expect(step(got, "kvm")).toMatchObject({ state: "failed", detail: "no /dev/kvm with nested virtualization on" });
   });
 
+  test("puts an account that's only on this machine on the relay, with a yes, before the config", async () => {
+    w.distros.set("fleet", { running: true, version: 2 });
+    let online = false;
+    const logged: string[] = [];
+    const publish = { host: "corkboard.fyi", online: () => online, run: async (log: (l: string) => void) => (log("putting it there"), (online = true), "restarting") };
+    const s = new Setup(deps({ publish }));
+    let got = await s.status();
+    expect(step(got, "config")).toMatchObject({
+      state: "todo",
+      detail: "the account is only on this machine",
+      action: { id: "publish", label: "put it on corkboard.fyi", confirm: "corkboard restarts" },
+    });
+    s.on((e) => e.line && logged.push(e.line));
+    got = await s.run("config", { action: "publish" });
+    expect(step(got, "config")).toMatchObject({ state: "failed", detail: "that needs a yes first" });
+    expect(online).toBe(false);
+    await s.run("config", { action: "publish", confirmed: true });
+    expect(logged).toContain("putting it there");
+    expect(online).toBe(true);
+    got = await s.status();
+    expect(step(got, "config")).toMatchObject({ state: "todo", detail: "not written" });
+    expect(step(got, "config").action.id).toBe("fix");
+  });
+
   test("goes from a new distro to joined, one step at a time, and holds it up after", async () => {
     w.distros.set("fleet", { running: false, version: 2 });
     const s = new Setup(deps());

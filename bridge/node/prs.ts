@@ -73,8 +73,13 @@ async function api<T = any>(c: PrCall, path: string, init: RequestInit = {}): Pr
   if (!res.ok) {
     let message = text;
     try {
-      message = JSON.parse(text).message ?? text;
-    } catch {}
+      const body = JSON.parse(text);
+      // The node's own words (forge.ts's error), said as they are.
+      if (typeof body.error === "string" && body.message === undefined) throw new Error(body.error);
+      message = body.message ?? text;
+    } catch (e) {
+      if (!(e instanceof SyntaxError)) throw e;
+    }
     throw new Error(`the forge answered ${res.status}${message ? `: ${message}` : ""}`);
   }
   return (text ? JSON.parse(text) : undefined) as T;

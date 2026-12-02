@@ -22,6 +22,7 @@ import type { AppNode } from "./node/app";
 import type { Peers } from "./peers";
 import { RESOURCES, STATE_DIR } from "./dirs";
 import { type Setup, machineSetup } from "./wsl";
+import { restart } from "./restart";
 
 // cards/cloud.lua's board operations.
 const BOARD_OPS = new Set(["resolve", "boards", "subscribe", "make", "create", "update", "log", "archive", "delete", "touch", "token", "revoke"]);
@@ -97,6 +98,16 @@ export function fleetSetup(): Setup {
       return envs.find((e) => e.name === environment)?.seen ?? null;
     },
     sign: async (device, box, name) => (await import("./e2ee")).fleetCert(device, box, name),
+    publish: {
+      host: new URL(CLOUD).host,
+      online: async () => (await import("./e2ee")).accountOnline(),
+      run: async (log) => {
+        log(`putting the account on ${new URL(CLOUD).host}`);
+        await (await import("./e2ee")).publishAccount(process.env.CORKBOARD_E2EE_PASSPHRASE || undefined);
+        // The node syncs with the relay from its start (Replicas.start).
+        return restart() ? "restarting" : "restart corkboard to finish";
+      },
+    },
   }));
 }
 
