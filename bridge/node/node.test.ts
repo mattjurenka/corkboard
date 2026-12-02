@@ -422,7 +422,7 @@ describe("the app's operations, for another bridge", () => {
     // The relay's account nodes (relay/src/nodes.ts), as its routes answer them.
     const state = { leader: null as string | null, forge: false };
     const asked: string[] = [];
-    const view = () => ({ handle: "h", url: "https://relay.test/n/h", leader: state.leader, ...(state.forge && { forge: true as const }), connected: [{ device: "me", since: 2 }, { device: "desktop", since: 1 }], known: [{ device: "desktop", name: "desktop", seen: 1 }] });
+    const view = () => ({ handle: "h", url: "https://relay.test/n/h", leader: state.leader, ...(state.forge && { forge: true as const }), connected: [{ device: "me", since: 2 }, { device: "desktop", since: 1 }], known: [{ device: "desktop", name: "desktop", seen: 1 }, { device: "wiped", name: "desktop", seen: 0 }, { device: "lost", name: "phone", seen: 3 }] });
     const relay = new Relay({
       origin: "https://relay.test",
       token: { token: "cbe_x", expires: Date.now() + 3600_000 },
@@ -432,6 +432,7 @@ describe("the app's operations, for another bridge", () => {
         asked.push(`${init.method ?? "GET"} ${p}`);
         if (p === "/e2ee/nodes/forge") state.forge = body.on;
         if (p === "/e2ee/nodes/leader") state.leader = body.device;
+        if (p === "/e2ee/revoked") return Response.json([{ body: { v: 1, account: "a", device: "lost", at: 4 }, sig: "s" }]);
         return Response.json(view());
       },
     });
@@ -450,7 +451,17 @@ describe("the app's operations, for another bridge", () => {
     const page = async () => (await tunneled(new Request("http://tunnel.invalid/forge/user/login"))).status;
 
     const listed = await app("nodes_list", []);
-    expect(listed).toEqual({ url: "https://relay.test/n/h", leader: null, forge: false, devices: [expect.objectContaining({ device: "me", me: true, connected: true }), expect.objectContaining({ device: "desktop", me: false, connected: true, leader: false })] });
+    // The revoked one gone; the one whose name another has had since, stale.
+    expect(listed).toEqual({
+      url: "https://relay.test/n/h",
+      leader: null,
+      forge: false,
+      devices: [
+        expect.objectContaining({ device: "me", me: true, connected: true, stale: false }),
+        expect.objectContaining({ device: "desktop", me: false, connected: true, leader: false, stale: false }),
+        expect.objectContaining({ device: "wiped", name: "desktop", connected: false, stale: true }),
+      ],
+    });
     expect(await page()).toBe(404);
 
     expect((await app("nodes_forge", [true])).forge).toBe(true);

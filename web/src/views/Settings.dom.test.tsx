@@ -501,6 +501,24 @@ describe("devices", () => {
     ]);
   });
 
+  test("two of a name told apart by their ids, the stale one said, and another's revoke", () => {
+    const two = {
+      ...devices,
+      devices: [
+        { device: "d1aaaaaaaaaa", name: "desktop", seen: 0, me: true, connected: true, leader: false },
+        { device: "d2bbbbbbbbbb", name: "desktop", seen: 0, me: false, connected: false, leader: false, stale: true },
+      ],
+    };
+    const { el, sets } = mount({ ...STATE, devices: two });
+    expect(byText(el, "span", "d1aaaaaa")).toHaveLength(1);
+    expect(byText(el, "span", "d2bbbbbb")).toHaveLength(1);
+    expect(byText(el, "span", "stale · away")).toHaveLength(1);
+    // Not this machine's.
+    expect(byText(el, "button", "[revoke]")).toHaveLength(1);
+    click(one(el, "button", "[revoke]"));
+    expect(sets()).toEqual([["settings.revoke", "devices.d2bbbbbbbbbb"]]);
+  });
+
   test("found by search by their names", () => {
     const { el } = mount({ ...STATE, devices });
     type(el.querySelector<HTMLInputElement>("input[placeholder=search]")!, "phone");

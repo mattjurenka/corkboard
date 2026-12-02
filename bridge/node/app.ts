@@ -51,6 +51,8 @@ export const OWNER_TOKEN_FILE = join(NODE_DIR, "owner-token");
 // The Worker's STARTER (corkboard-cloud's brains.ts).
 const STARTER = { title: "Pepper", description: "Your personal assistant.", account: null, credentials: [], abilities: ["chat"], persona: null, skin: null, model: null, model_key: null, default: true };
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
+// A device not heard from in this long is stale (nodes).
+const STALE_MS = 30 * 86_400_000;
 const FIELDS = ["title", "description", "account", "credentials", "abilities", "persona", "skin", "model", "model_key", "default"];
 
 // The node as the bridge uses it, its own or another bridge's.
@@ -343,10 +345,18 @@ export async function nodes(n: StartedNode, op: string, args: any[]): Promise<un
   const up = new Map(v.connected.map((c) => [c.device, c.since]));
   const known = new Map((v.known ?? []).map((k) => [k.device, k]));
   for (const d of [n.device, ...up.keys(), ...(v.leader ? [v.leader] : [])]) if (!known.has(d)) known.set(d, { device: d, name: d.slice(0, 8), seen: up.get(d) ?? 0 });
+  // The relay keeps a revoked device's row; the account's list of them says it's gone.
+  const revoked = await n.relay.revoked().catch(() => []);
+  const gone = new Set(Array.isArray(revoked) ? revoked.map((r) => r.body.device) : []);
   const devices = [...known.values()]
+    .filter((k) => !gone.has(k.device))
     .map((k) => ({ ...k, me: k.device === n.device, connected: up.has(k.device), leader: k.device === v.leader }))
     .sort((a, b) => Number(b.me) - Number(a.me) || b.seen - a.seen);
-  return { url: v.url, leader: v.leader, forge: !!v.forge, devices };
+  // Away, and another of its name heard from since (the same machine, set
+  // up again), or not for a month.
+  const now = Date.now();
+  const stale = (d: (typeof devices)[number]) => !d.me && !d.connected && (now - d.seen > STALE_MS || devices.some((o) => o !== d && o.name === d.name && (o.connected || o.seen > d.seen)));
+  return { url: v.url, leader: v.leader, forge: !!v.forge, devices: devices.map((d) => ({ ...d, stale: stale(d) })) };
 }
 
 export async function notes(n: Pick<StartedNode, "data">, op: string, args: any[]): Promise<unknown> {

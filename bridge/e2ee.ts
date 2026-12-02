@@ -679,6 +679,21 @@ export async function fleetCert(device: string, box: string, name: string, pass?
   return certify(accountKeys(root), { id: device, box: fromB64url(box) }, name, Date.now(), "relay");
 }
 
+// The same as `revoke` from the editor (Settings' devices): another of the
+// account's devices revoked, at the relay and the forge's gate. Not this
+// machine's own, which the command alone does, asking first.
+export async function deviceRevoke(device: string, pass?: string, at: { store: Keystore; relay: string; gate?: string } = { store, relay: CLOUD, gate: FORGE_GATE }): Promise<void> {
+  if (!KEY.test(String(device))) throw new Error("that isn't a device's id");
+  const d = at.store.device();
+  if (!d || !at.store.exists() || d.relay !== at.relay) throw new Error("this machine isn't in an account on the relay");
+  if (device === d.device.id) throw new Error("that's this machine");
+  const root = await at.store.root(pass || process.env.CORKBOARD_E2EE_PASSPHRASE);
+  const r = revoke(accountKeys(root), device);
+  const relay = new Relay({ origin: at.relay, device: d.device, cert: d.cert, token: at.store.token(), onToken: (t) => at.store.saveToken(t) });
+  await relay.revoke(r);
+  if (at.gate) await sendRevocationToGate(at.gate, relay.account!, { revocation: r }).catch((e) => console.error(`The forge gate didn't take it: ${e instanceof Error ? e.message : e}`));
+}
+
 // boards.ts's fleet_certify: said is what `corkboard-fleet device` printed
 // on the host, or just its id and box key: the first key in it, and the
 // first after that isn't the id again. The cert is handed back to be pasted

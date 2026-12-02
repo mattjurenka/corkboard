@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { certify, newDevice } from "../lib/e2ee/device";
 import { accountKeys, newRoot } from "../lib/e2ee/keys";
+import { hostDeviceName } from "../fleet/fleetd/node";
 import { fleetCertify } from "./e2ee";
 import { Keystore } from "./keystore";
 
@@ -45,8 +46,8 @@ test("what the host printed, pasted whole, is certified as its relay-only device
   const m = await machine("laptop");
   const got = await fleetCertify(said.out, undefined, m.at);
   const id = said.out.match(/: device (\S+)/)![1];
-  expect(got).toMatchObject({ device: id, name: "fleetd" });
-  expect(JSON.parse(got.cert).body).toMatchObject({ account: m.account, device: id, name: "fleetd", role: "relay" });
+  expect(got).toMatchObject({ device: id, name: hostDeviceName() });
+  expect(JSON.parse(got.cert).body).toMatchObject({ account: m.account, device: id, name: hostDeviceName(), role: "relay" });
   // The command it hands back names the file the host did.
   expect(got.command).toBe(`corkboard-fleet device cert ${file} <<'EOF'\n${got.cert}\nEOF`);
   expect(await fleet(["device", "cert", file], got.cert)).toMatchObject({ code: 0, err: "" });

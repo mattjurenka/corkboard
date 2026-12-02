@@ -22,7 +22,7 @@ import { accessSync, constants, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CLOUD, token } from "../../bridge/cloud";
 import { accountFor, answer, MANIFEST, manifest, newId, read, schedule, SPAWNS, STATE, spawns, write, type Spawn } from "./fleet";
-import { makeDevice, storeCert, useDevice } from "./node";
+import { hostDeviceName, makeDevice, storeCert, useDevice } from "./node";
 import { b64url } from "../../lib/e2ee/wire";
 
 const die = (msg: string): never => {
@@ -175,7 +175,7 @@ switch (cmd) {
       break;
     }
     const d = makeDevice(file);
-    console.log(`${file}: device ${d.id}\n\nin corkboard, on a machine of the account: Add a fleet host (the Fleet tab's A), and paste all of this.\nOr at its shell:\n  corkboard-bridge e2ee relay-device ${d.id} ${b64url(d.box.public)} --name fleetd > cert.json\nthen here:\n  corkboard-fleet device cert${args[0] ? ` ${file}` : ""} < cert.json`);
+    console.log(`${file}: device ${d.id}\n\nin corkboard, on a machine of the account: Add a fleet host (the Fleet tab's A), and paste all of this.\nOr at its shell:\n  corkboard-bridge e2ee relay-device ${d.id} ${b64url(d.box.public)} --name ${hostDeviceName()} > cert.json\nthen here:\n  corkboard-fleet device cert${args[0] ? ` ${file}` : ""} < cert.json`);
     break;
   }
 

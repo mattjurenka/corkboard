@@ -133,6 +133,8 @@ export class Session extends CloudSession {
     if (op === "pair_status") return (await import("./e2ee")).pairStatus();
     if (op === "pair_approve") return (await import("./e2ee")).pairApprove(args[0], args[1]);
     if (op === "pair_confirm") return (await import("./e2ee")).pairConfirm(args[0], !!args[1]);
+    // Another of the account's devices revoked (Settings' devices).
+    if (op === "device_revoke") return (await import("./e2ee")).deviceRevoke(args[0], args[1]).then(() => null);
     // A fleet host's fleetd let in as a relay-only device (Add a fleet host).
     if (op === "fleet_certify") return (await import("./e2ee")).fleetCertify(args[0], args[1]);
     // The calendar's Google consent (Connect calendar): its address, to open.

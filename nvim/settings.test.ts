@@ -59,6 +59,39 @@ describe("the Settings tab", () => {
       return { names = names, index = require("corkboard.pinned").index("corkboard_brains") or vim.NIL }`);
     expect(got).toEqual({ names: ["agent://brains", "agent://settings"], index: null });
   });
+
+  test("devices by name and id, the stale said; D revokes another's after a yes, not this machine's", () => {
+    const got = box.lua(`
+      local calls = {}
+      local list = { url = "https://relay.test/n/h", leader = vim.NIL, forge = false, devices = {
+        { device = "d1aaaaaaaaaa", name = "desktop", seen = 0, me = true, connected = true, leader = false, stale = false },
+        { device = "d2bbbbbbbbbb", name = "desktop", seen = 0, me = false, connected = false, leader = false, stale = true },
+      } }
+      require("corkboard.cards.cloud").call_async = function(op, cb, ...)
+        table.insert(calls, { op, ... })
+        if op == "nodes_list" then return cb(nil, list) end
+        if op == "pair_status" then return cb(nil, { account = true, passphrase = false }) end
+        if op == "device_revoke" then return cb(nil, vim.NIL) end
+        cb("offline")
+      end
+      local answers = {}
+      vim.ui.select = function(items, opts, on_choice) table.insert(answers, opts.prompt); on_choice(items[1]) end
+      local settings = require("corkboard.settings")
+      settings.open()
+      vim.wait(200, function() return #vim.tbl_filter(function(l) return l:find("d2bbbbbb") end, vim.api.nvim_buf_get_lines(0, 0, -1, false)) > 0 end)
+      local lines = vim.tbl_filter(function(l) return l:find("desktop") end, vim.api.nvim_buf_get_lines(0, 0, -1, false))
+      calls = {}
+      settings.revoke("devices.d1aaaaaaaaaa")
+      settings.revoke("devices.d2bbbbbbbbbb")
+      vim.wait(200, function() return #calls >= 3 end)
+      return { lines = lines, answers = answers, calls = calls }`);
+    expect(got.lines).toEqual([
+      "  desktop (this machine)                 d1aaaaaa  connected",
+      "  desktop                                d2bbbbbb  stale, away",
+    ]);
+    expect(got.answers).toEqual(["Revoke desktop (d2bbbbbb) for good? "]);
+    expect(got.calls).toEqual([["pair_status"], ["device_revoke", "d2bbbbbbbbbb", null], ["nodes_list"]]);
+  });
 });
 
 describe("the session pick", () => {

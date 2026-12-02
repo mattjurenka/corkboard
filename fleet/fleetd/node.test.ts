@@ -9,7 +9,7 @@ import { type Channel, type Identity, initiate, pipe, respond } from "../../lib/
 import { certify, checkCert, newDevice } from "../../lib/e2ee/device";
 import { accountKeys, newRoot } from "../../lib/e2ee/keys";
 import { b64url } from "../../lib/e2ee/wire";
-import { type Opener, answerChannels, makeDevice, nodeFetch, readDevice, setOpener, storeCert } from "./node";
+import { type Opener, answerChannels, deviceName, makeDevice, nodeFetch, readDevice, setOpener, storeCert } from "./node";
 
 const keys = accountKeys(newRoot());
 const dir = mkdtempSync(join(tmpdir(), "fleet-node-"));
@@ -38,8 +38,9 @@ test("asks the leader over a channel, or the newest node, and opens another once
   const opened: string[] = [];
   const chans: Channel[] = [];
   let told: ((to: string | null) => void) | undefined;
+  let named: string | undefined;
   const fake: Opener = {
-    serveTunnel: (_h, o) => ((told = o?.onLeader), () => {}),
+    serveTunnel: (_h, o) => ((told = o?.onLeader), (named = o?.name), () => {}),
     nodes: async () => ({ ...view, handle: "h", url: "https://relay/n/h" }),
     async channel(to) {
       opened.push(to);
@@ -66,6 +67,8 @@ test("asks the leader over a channel, or the newest node, and opens another once
   // The leader moved, the old one still up: the relay says, and the next
   // request goes to the new one.
   answerChannels(link, async () => new Response(null));
+  // No cert of its own here: by its machine, as one whose cert says just "fleetd".
+  expect(named).toBe(deviceName(undefined));
   view = { leader: old.device.id, connected: view.connected };
   told!(old.device.id);
   await Bun.sleep(0);
@@ -87,6 +90,14 @@ test("asks the leader over a channel, or the newest node, and opens another once
   chans[2].close("the node went");
   await chans[2].closed;
   await expect(nodeFetch(link, "/api/node/boards")).rejects.toThrow("none of the account's nodes is connected");
+});
+
+test("a device of fleetd's goes by its cert's name, or else its machine's", () => {
+  const d = newDevice();
+  expect(deviceName(certify(keys, d, "fleet on desktop", Date.now(), "relay"), "DESKTOP")).toBe("fleet on desktop");
+  // The bare name every host's older certs share.
+  expect(deviceName(certify(keys, d, "fleetd", Date.now(), "relay"), "DESKTOP-7Q2 ABC")).toBe("fleetd-DESKTOP-7Q2-ABC");
+  expect(deviceName(undefined, "omni")).toBe("fleetd-omni");
 });
 
 test("without a device, the tunnel and the token file", async () => {

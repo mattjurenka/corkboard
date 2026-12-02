@@ -9,6 +9,7 @@
 // A channel is opened when first wanted and again after it ends.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname } from "node:path";
 import { CLOUD, setRelay } from "../../bridge/cloud";
 import { type Channel, type Handler } from "../../lib/e2ee/channel";
@@ -45,6 +46,12 @@ export function storeCert(file: string, cert: unknown) {
   if (c.body.role !== "relay") throw new Error("that cert isn't a relay-only device's");
   writeFileSync(file, JSON.stringify({ ...f, cert: c }, null, 2) + "\n", { mode: 0o600 });
 }
+
+// What a device of fleetd's is called (Settings' devices list it so): its
+// cert's name, unless that's the bare "fleetd" older certs have, which every
+// host's shared; then this machine's, as `corkboard-fleet device` asks for.
+export const hostDeviceName = (host = hostname()) => `fleetd-${host.replace(/[^\w.-]+/g, "-").slice(0, 57)}`;
+export const deviceName = (cert: Signed<DeviceCert> | undefined, host = hostname()) => (cert?.body.name && cert.body.name !== "fleetd" ? cert.body.name : hostDeviceName(host));
 
 // What a channel's opened with, and answered on: the relay's, or a test's.
 export type Opener = Pick<Relay, "nodes" | "channel"> & Partial<Pick<Relay, "serveTunnel" | "token">>;
@@ -110,7 +117,7 @@ function channel(file: string): Promise<Channel> {
 export function answerChannels(node: NodeLink, channels: Handler): () => void {
   if (!node.device) return () => {};
   const file = node.device;
-  return opener(file).serveTunnel?.(async () => new Response(null, { status: 404 }), { name: "fleetd", tunnel: false, channels, onLeader: (to) => moved(file, to) }) ?? (() => {});
+  return opener(file).serveTunnel?.(async () => new Response(null, { status: 404 }), { name: deviceName(readDevice(file).cert), tunnel: false, channels, onLeader: (to) => moved(file, to) }) ?? (() => {});
 }
 
 // The leader moved (the relay says): a channel to another node is let go,

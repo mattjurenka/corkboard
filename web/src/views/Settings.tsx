@@ -9,7 +9,8 @@
 // the last; Esc gives up.
 //
 // Devices, when this machine is in an encrypted account: its address on the
-// relay, and each device, whose box makes it the leader.
+// relay, and each device, whose box makes it the leader, by its name and the
+// start of its id, dimmed when stale, and another's revoke.
 //
 // The brains are the tab's other page (SettingsTabs.tsx).
 
@@ -38,7 +39,7 @@ type Setting = {
   options?: Option[];
   modified: boolean;
 };
-type Device = { device: string; name: string; seen: number; me: boolean; connected: boolean; leader: boolean };
+type Device = { device: string; name: string; seen: number; me: boolean; connected: boolean; leader: boolean; stale?: boolean };
 type Devices = { url: string; leader: string | null; forge?: boolean; devices: Device[] };
 type SettingsState = { selected?: string; sections: { title: string; items: Setting[] }[]; devices: Devices | null; leader: string; palette: (string | undefined)[] };
 type Change = (v: Value) => void;
@@ -145,7 +146,19 @@ export function Settings({ state, win, focused, nvim }: ViewProps<SettingsState>
               d.me ? `${d.name} (this machine)` : d.name,
               <>
                 <Check on={d.leader} set={() => device(`devices.${d.device}`)} />
-                <span className="text-muted-foreground">{d.connected ? "connected" : d.seen ? `seen ${new Date(d.seen).toLocaleString()}` : "away"}</span>
+                <span className="w-[8ch] flex-none text-muted-foreground">{d.device.slice(0, 8)}</span>
+                <span className={cn("min-w-0 flex-1 truncate text-muted-foreground", d.stale && "opacity-60")}>
+                  {[d.stale && "stale", d.connected ? "connected" : d.seen ? `seen ${new Date(d.seen).toLocaleString()}` : "away"].filter(Boolean).join(" · ")}
+                </span>
+                {!d.me && (
+                  <button
+                    type="button"
+                    onClick={() => nvim.lua("require('corkboard.settings').revoke(...)", `devices.${d.device}`)}
+                    className="flex-none cursor-pointer text-muted-foreground hover:text-destructive"
+                  >
+                    [revoke]
+                  </button>
+                )}
               </>,
             ),
           )}

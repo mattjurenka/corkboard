@@ -260,7 +260,7 @@ end
 local buf
 local line_key = {} -- line number -> setting key
 local selected
--- { url, leader, forge, devices = { { device, name, seen, me, connected, leader } } },
+-- { url, leader, forge, devices = { { device, name, seen, me, connected, leader, stale } } },
 -- or nil: not asked yet, or this machine isn't in a relay's account.
 local devices
 -- The forge's line, which says who sees its pages.
@@ -334,8 +334,9 @@ local function render_text()
     for _, d in ipairs(devices.devices) do
       local what = {}
       if d.leader then table.insert(what, "leader") end
+      if d.stale then table.insert(what, "stale") end
       table.insert(what, d.connected and "connected" or d.seen > 0 and os.date("seen %Y-%m-%d %H:%M", math.floor(d.seen / 1000)) or "away")
-      table.insert(lines, ("  %-38s %s"):format(d.name .. (d.me and " (this machine)" or ""), table.concat(what, ", ")))
+      table.insert(lines, ("  %-38s %-8s  %s"):format(d.name .. (d.me and " (this machine)" or ""), d.device:sub(1, 8), table.concat(what, ", ")))
       map[#lines] = "devices." .. d.device
     end
   end
@@ -399,6 +400,34 @@ function M.device(key)
   if id then load_devices("nodes_leader", id == devices.leader and vim.NIL or id) end
 end
 
+-- Another device's line: revoked after a yes, with the root's passphrase
+-- when it has one; out of the account at the relay and the forge's gate.
+function M.revoke(key)
+  local id = devices and type(key) == "string" and key:match("^devices%.(.+)")
+  local d = id and vim.iter(devices.devices):find(function(x) return x.device == id end)
+  if not d or d.me then return end
+  local cloud = require("corkboard.cards.cloud")
+  local function go(pass)
+    cloud.call_async("device_revoke", function(err)
+      vim.schedule(function()
+        if err then return vim.notify("corkboard: revoke: " .. tostring(err), vim.log.levels.ERROR) end
+        load_devices()
+      end)
+    end, id, pass or vim.NIL)
+  end
+  vim.ui.select({ "Revoke", "Keep" }, { prompt = ("Revoke %s (%s) for good? "):format(d.name, id:sub(1, 8)) }, function(choice)
+    if choice ~= "Revoke" then return end
+    cloud.call_async("pair_status", function(err, s)
+      vim.schedule(function()
+        if err or not s.passphrase then return go() end
+        vim.ui.input({ prompt = "Passphrase: ", secret = true }, function(p)
+          if p and p ~= "" then go(p) end
+        end)
+      end)
+    end)
+  end)
+end
+
 -- The cursor's setting, changed as a bare Neovim can: on/off flips, a
 -- choice is picked, the rest are typed.
 local function edit()
@@ -431,6 +460,7 @@ local function buffer()
     k = { function() pinned.step(line_key, -1) end, "previous setting" },
     ["<CR>"] = { edit, "change it" },
     x = { function() M.set(selected, nil) end, "back to its default" },
+    D = { function() M.revoke(selected) end, "revoke the device" },
     ["<Tab>"] = { function() M.open("brains") end, "the brains" },
     ["<S-Tab>"] = { function() M.open("brains") end, "the brains" },
   }, function() return line_key end, function(key)
