@@ -107,7 +107,7 @@ type SetupView = {
 };
 // asking: x's "stop it?", or (with forget) an environment's "forget it?",
 // until y or n. empty: no fleetd has ever said it's there.
-type FleetState = { by: "machine" | "project"; monitor?: boolean; queue: Spawn[]; asking?: { id?: string; forget?: string; task: string }; empty?: boolean; groups: Group[]; selected?: string; detail?: Detail; problem?: string; loading?: boolean; setup?: SetupView };
+type FleetState = { by: "machine" | "project"; monitor?: boolean; queue: Spawn[]; asking?: { id?: string; forget?: string; task: string }; account?: string; empty?: boolean; groups: Group[]; selected?: string; detail?: Detail; problem?: string; loading?: boolean; setup?: SetupView };
 
 const gib = (mib: number | null | undefined) => (mib == null ? "—" : `${(mib / 1024).toFixed(1)} GiB`);
 
@@ -157,6 +157,20 @@ export function Fleet({ state, win, focused, nvim }: ViewProps<FleetState>) {
             hjkl · a approve · x stop · ⏎ open · g by {state.by === "project" ? "machine" : "project"} · m resources · A add a host · R refresh
           </span>
         </header>
+        {state.account && (
+          <section className="flex max-w-[76ch] flex-col gap-half border border-review px-2ch py-half">
+            <p className="font-bold">This account is only on this machine</p>
+            <p className="text-muted-foreground">Fleet runs through {state.account}, where this account isn't yet.</p>
+            <button
+              type="button"
+              data-nav="account:publish"
+              onClick={() => nvim.lua("require('corkboard.fleet').publish_account(...)")}
+              className="w-fit cursor-pointer bg-primary px-half font-bold text-primary-foreground"
+            >
+              Put this account on {state.account}
+            </button>
+          </section>
+        )}
         {state.problem && <p className="px-ch text-destructive">{state.problem}</p>}
         {state.loading && <Spinner className="h-[calc(var(--cell-h)*4)]" />}
         {state.setup && (

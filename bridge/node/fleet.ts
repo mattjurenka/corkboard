@@ -151,7 +151,7 @@ export class FleetRecords {
   // refuses is dropped again.
   async queue(input: Record<string, unknown>) {
     const w = this.worker?.();
-    if (!w) throw new Invalid("this machine's account isn't on the relay, where the fleet's queue is");
+    if (!w) throw new Invalid("this machine's account is only on this machine, not on the relay where the fleet's queue is: Settings → \"Put this account on the relay\" puts it there");
     const { task, shell: s, packages, ...rest } = input;
     const interactive = rest.interactive === true;
     if (typeof task !== "string" && !(interactive && task === undefined)) throw new Invalid("task must say what the agent should do");

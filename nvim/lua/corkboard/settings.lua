@@ -308,6 +308,8 @@ local function state()
       }
     end, M.SCHEMA),
     devices = devices or vim.NIL,
+    -- The relay's host, for an account only on this machine.
+    account = require("corkboard.account").only_here() or vim.NIL,
     leader = vim.g.mapleader or "\\",
     -- The terminal colors, for the color picker's swatches.
     palette = vim.iter(vim.fn.range(0, 15)):map(function(i) return vim.g["terminal_color_" .. i] end):totable(),
@@ -323,6 +325,13 @@ local function render_text()
       table.insert(lines, ("  %-38s %s%s"):format(item.label, shown(get(item), item), read()[item.key] ~= nil and "  *" or ""))
       map[#lines] = item.key
     end
+  end
+  local only_here = require("corkboard.account").only_here()
+  if only_here then
+    table.insert(lines, "")
+    table.insert(lines, "Account")
+    table.insert(lines, ("  %-38s %s"):format("Only on this machine", "put it on " .. only_here .. " (<CR>)"))
+    map[#lines] = "account.publish"
   end
   if devices then
     table.insert(lines, "")
@@ -400,6 +409,16 @@ function M.device(key)
   if id then load_devices("nodes_leader", id == devices.leader and vim.NIL or id) end
 end
 
+-- The account's row: this machine's account put on the relay, then Settings
+-- is drawn again, without the row once it's there.
+function M.publish_account()
+  local account = require("corkboard.account")
+  account.publish(function()
+    push()
+    load_devices()
+  end)
+end
+
 -- Another device's line: revoked after a yes, with the root's passphrase
 -- when it has one; out of the account at the relay and the forge's gate.
 function M.revoke(key)
@@ -431,6 +450,7 @@ end
 -- The cursor's setting, changed as a bare Neovim can: on/off flips, a
 -- choice is picked, the rest are typed.
 local function edit()
+  if selected == "account.publish" then return M.publish_account() end
   if selected and selected:match("^devices%.") then return M.device(selected) end
   local item = by_key[selected]
   if not item then return end
@@ -498,6 +518,7 @@ function M.open(which)
   if b == brains then return end
   push()
   load_devices()
+  require("corkboard.account").load(push)
 end
 
 -- Keybindings ------------------------------------------------------------------

@@ -585,6 +585,8 @@ local function state()
   return {
     by = by, monitor = monitor, queue = queue, asking = asking, groups = groups, selected = selected, detail = at and describe(machines()[at]) or nil,
     setup = setup_view,
+    -- An account only on this machine has no relay for the fleet's queue: the host to put it on.
+    account = require("corkboard.account").only_here(),
     -- No fleetd has ever said it's there: the view says how one's added,
     -- unless the checklist for this PC does.
     empty = (not setup_view and fleet and #(fleet.environments or {}) == 0) or nil,
@@ -601,6 +603,10 @@ local function render_text()
   local s = state()
   local short = require("corkboard.usage.transcript").short
   local lines, map, spans = { "Fleet      j/k · h/l card · a approve · x stop · <CR> open · g by " .. (by == "machine" and "project" or "machine") .. " · m resources · A add a host · F forget one · R refresh", "" }, {}, {}
+  if s.account then
+    table.insert(lines, "  This account is only on this machine, so fleet can't reach it.  [ put this account on " .. s.account .. " ]")
+    map[#lines] = "account:publish"
+  end
   if s.problem then table.insert(lines, "  " .. s.problem) end
   if s.asking then table.insert(lines, "  " .. (s.asking.forget and "forget " or "stop ") .. short(s.asking.task, 50) .. "?  y yes · n no") end
   if s.empty then
@@ -686,6 +692,7 @@ end
 -- the latest load's answer is kept.
 local loads = 0
 function M.load()
+  require("corkboard.account").load(redraw)
   if not cloud().enabled() then
     problem = "the fleet view needs corkboard's bridge and the cloud"
     return redraw()
@@ -712,6 +719,11 @@ function M.load()
     if not err then following = true end
     get()
   end)
+end
+
+-- The banner's button: this machine's account put on the relay.
+function M.publish_account()
+  require("corkboard.account").publish(redraw)
 end
 
 -- Fleet on this PC: the bridge's checks, on Windows, when the tab is
@@ -1122,6 +1134,7 @@ end
 M.open_vm = open_vm
 
 function M.open()
+  if selected == "account:publish" then return M.publish_account() end
   local step = selected and selected:match("^setup:(.+)$")
   if step then return M.setup_act(step) end
   local m = selected and selected:match("^m:") and machines()[selected]

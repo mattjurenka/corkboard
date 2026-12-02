@@ -48,7 +48,7 @@ export async function token(): Promise<string> {
     const store = new Keystore();
     const d = store.device();
     if (!d) throw new Error("corkboard: this machine isn't in an account yet");
-    if (d.relay === null) throw new Error(`corkboard: this machine's account is only on this machine, not on ${CLOUD}`);
+    if (d.relay === null) throw new Error(`corkboard: this machine's account is only on this machine, not on ${CLOUD}: Settings → "Put this account on ${new URL(CLOUD).host}"`);
     if (d.relay !== CLOUD) throw new Error(`corkboard: this machine's account is on ${d.relay}, not ${CLOUD} (CORKBOARD_CLOUD)`);
     relay = new Relay({ origin: CLOUD, device: d.device, cert: d.cert, token: store.token(), onToken: (t) => store.saveToken(t) });
   }

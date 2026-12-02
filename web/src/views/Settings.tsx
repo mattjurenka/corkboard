@@ -41,7 +41,7 @@ type Setting = {
 };
 type Device = { device: string; name: string; seen: number; me: boolean; connected: boolean; leader: boolean; stale?: boolean };
 type Devices = { url: string; leader: string | null; forge?: boolean; devices: Device[] };
-type SettingsState = { selected?: string; sections: { title: string; items: Setting[] }[]; devices: Devices | null; leader: string; palette: (string | undefined)[] };
+type SettingsState = { selected?: string; sections: { title: string; items: Setting[] }[]; devices: Devices | null; account?: string | null; leader: string; palette: (string | undefined)[] };
 type Change = (v: Value) => void;
 
 // A field's own press: the panel's (Panels.tsx) would keep the keys in
@@ -56,6 +56,7 @@ export function Settings({ state, win, focused, nvim }: ViewProps<SettingsState>
   }, [state.selected]);
   const pick = (key: string) => nvim.lua("require('corkboard.settings').select(...)", key, win);
   const set = (key: string) => (v: Value) => nvim.lua("require('corkboard.settings').set(...)", key, v);
+  const publish = () => nvim.lua("require('corkboard.settings').publish_account(...)");
   const device = (key: string) => nvim.lua("require('corkboard.settings').device(...)", key);
 
   const q = query.trim().toLowerCase();
@@ -63,6 +64,7 @@ export function Settings({ state, win, focused, nvim }: ViewProps<SettingsState>
     .map((s) => ({ ...s, items: q ? s.items.filter((i) => searched(s.title, i, state.leader).toLowerCase().includes(q)) : s.items }))
     .filter((s) => s.items.length);
   const devices = state.devices && (!q || ["devices", "address", "leader", "forge", ...state.devices.devices.map((d) => d.name)].some((w) => w.toLowerCase().includes(q))) ? state.devices : null;
+  const account = state.account && (!q || ["account", "only on this machine", "relay", "publish", state.account].some((w) => w.toLowerCase().includes(q))) ? state.account : null;
   const row = (key: string, label: string, control: React.ReactNode) => (
     <div
       key={key}
@@ -126,6 +128,21 @@ export function Settings({ state, win, focused, nvim }: ViewProps<SettingsState>
           ))}
         </section>
       ))}
+      {account && (
+        <section className="flex flex-col">
+          <h2 className="pl-2ch text-muted-foreground">Account</h2>
+          {row(
+            "account.publish",
+            "Only on this machine",
+            <>
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">fleet and your other devices need it on {state.account}</span>
+              <button type="button" onClick={publish} className="flex-none cursor-pointer bg-primary px-half font-bold text-primary-foreground">
+                Put this account on {state.account}
+              </button>
+            </>,
+          )}
+        </section>
+      )}
       {devices && (
         <section className="flex flex-col">
           <h2 className="pl-2ch text-muted-foreground">Devices</h2>
@@ -164,7 +181,7 @@ export function Settings({ state, win, focused, nvim }: ViewProps<SettingsState>
           )}
         </section>
       )}
-      {!sections.length && !devices && <p className="pl-2ch text-border">—</p>}
+      {!sections.length && !devices && !account && <p className="pl-2ch text-border">—</p>}
     </div>
   );
 }

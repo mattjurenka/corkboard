@@ -23,6 +23,7 @@ import type { Peers } from "./peers";
 import { RESOURCES, STATE_DIR } from "./dirs";
 import { type Setup, machineSetup } from "./wsl";
 import { restart } from "./restart";
+import { ONLY_HERE, publishToRelay } from "./publish";
 
 // cards/cloud.lua's board operations.
 const BOARD_OPS = new Set(["resolve", "boards", "subscribe", "make", "create", "update", "log", "archive", "delete", "touch", "token", "revoke"]);
@@ -68,6 +69,12 @@ export const useNode = (n: AppNode) => (node = n);
 let peers: Peers | undefined;
 export const usePeers = (p: Peers) => (peers = p);
 
+// The account put on the relay: e2ee.ts's, and the bridge restarted after.
+async function relayDeps() {
+  const e2ee = await import("./e2ee");
+  return { publish: (invite: string | null, pass?: string) => e2ee.publishAccount(pass ?? (process.env.CORKBOARD_E2EE_PASSPHRASE || undefined), invite), restart };
+}
+
 // Fleet in WSL on a Windows PC (wsl.ts): one setup for the bridge, whichever
 // Neovim asks, with the account's word from the node, the Worker's on when
 // the distro's fleetd last checked in, and its device signed here.
@@ -77,7 +84,7 @@ export function fleetSetup(): Setup {
     account: async () => {
       if (!node) throw new Error("there's no node here");
       const nodes = (await node.nodes("nodes_list", [])) as { url?: string } | null;
-      if (!nodes?.url) throw new Error("this machine's account isn't on the relay");
+      if (!nodes?.url) throw new Error(ONLY_HERE(new URL(CLOUD).host));
       const brains = ((await node.brains("brains_get", [])) ?? []) as { default?: boolean; account?: unknown }[];
       const brain = brains.find((b) => b.default);
       // The forge's user owns the account's repos: a spawn's grant is for those.
@@ -103,9 +110,11 @@ export function fleetSetup(): Setup {
       online: async () => (await import("./e2ee")).accountOnline(),
       run: async (log) => {
         log(`putting the account on ${new URL(CLOUD).host}`);
-        await (await import("./e2ee")).publishAccount(process.env.CORKBOARD_E2EE_PASSPHRASE || undefined);
+        const got = await publishToRelay(await relayDeps());
+        // The relay wants an invite, which only Settings' field takes.
+        if ("invite" in got) throw new Error(`${new URL(CLOUD).host} wants an invite: ${ONLY_HERE(new URL(CLOUD).host)}`);
         // The node syncs with the relay from its start (Replicas.start).
-        return restart() ? "restarting" : "restart corkboard to finish";
+        return got.restarting ? "restarting" : "restart corkboard to finish";
       },
     },
   }));
@@ -146,6 +155,11 @@ export class Session extends CloudSession {
     if (op === "pair_status") return (await import("./e2ee")).pairStatus();
     if (op === "pair_approve") return (await import("./e2ee")).pairApprove(args[0], args[1]);
     if (op === "pair_confirm") return (await import("./e2ee")).pairConfirm(args[0], !!args[1]);
+    // An account only on this machine put on the relay (Settings, and the
+    // Fleet tab's banner): where it is, and the attempt, with the relay's
+    // invite and the key's passphrase when they're wanted.
+    if (op === "account_relay") return (await import("./e2ee")).relayState();
+    if (op === "account_publish") return publishToRelay(await relayDeps(), args[0], args[1]);
     // Another of the account's devices revoked (Settings' devices).
     if (op === "device_revoke") return (await import("./e2ee")).deviceRevoke(args[0], args[1]).then(() => null);
     // A fleet host's fleetd let in as a relay-only device (Add a fleet host).

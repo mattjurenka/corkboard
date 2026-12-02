@@ -474,6 +474,17 @@ describe("keybindings", () => {
   });
 });
 
+describe("an account only on this machine", () => {
+  test("says so, with a button that puts it on the relay, and nothing once it's there", () => {
+    const { el, sets } = mount({ ...STATE, account: "corkboard.fyi" });
+    expect(byText(el, "h2", "Account")).toHaveLength(1);
+    click(one(el, "button", "Put this account on corkboard.fyi"));
+    expect(sets()).toEqual([["settings.publish_account"]]);
+    cleanup();
+    expect(byText(mount({ ...STATE, account: null }).el, "h2", "Account")).toHaveLength(0);
+  });
+});
+
 describe("devices", () => {
   const devices = {
     url: "https://relay.example/abc",

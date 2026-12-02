@@ -59,6 +59,7 @@ import { type ObjectKind, accountKeys, newRoot, objectId, objectKey } from "../l
 import { certify, checkCert, creation, newDevice, revoke, type Device } from "../lib/e2ee/device";
 import { type Chain, type GrantTerms, type Permission, FORGE_BIND_SSH, PERMISSIONS, bindForgeAsDevice, forgeBindBytes, forgeGrantHash, grantForge, revokeForgeGrant, scopeOf } from "../lib/e2ee/forge";
 import { sendRevocationToGate } from "../lib/e2ee/forge-client";
+import type { RelayState } from "./publish";
 import { approve, pairNew } from "../lib/e2ee/pairing";
 import { fromPhrase, toPhrase } from "../lib/e2ee/phrase";
 import { type Nodes, Relay } from "../lib/e2ee/relay";
@@ -269,6 +270,12 @@ async function approveCode(args: string[]) {
 export function pairStatus() {
   const d = store.device();
   return { account: !!d && store.exists() && d.relay === CLOUD, passphrase: store.needsPassphrase() };
+}
+
+// What Settings and the Fleet tab show of putting the account on the relay.
+export function relayState(): RelayState {
+  const d = store.device();
+  return { account: !!d && store.exists(), online: accountOnline(), host: new URL(CLOUD).host, passphrase: store.needsPassphrase() };
 }
 
 const approving = new Map<string, { answer: (ok: boolean) => void; done: Promise<Signed<DeviceCert>> }>();
